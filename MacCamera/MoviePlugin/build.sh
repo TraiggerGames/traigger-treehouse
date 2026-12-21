@@ -19,7 +19,7 @@ xcrun clang -O2 -fobjc-arc -c -target arm64-apple-macos13.0 -o $OBJ/movie.o ../.
 xcrun clang++ -O2 -fobjc-arc -c -target arm64-apple-macos13.0 -x objective-c++ -o $OBJ/cloud.o ../../Assets/Traigger/Plugins/Apple/TraiggerCloud.mm
 xcrun swiftc -O -c -parse-as-library -module-name TraiggerSubtitles -target arm64-apple-macos13.0 -o $OBJ/subtitles.o ../../Assets/Traigger/Plugins/Apple/TraiggerSubtitles.swift
 # Capturadora y emisión en un mismo módulo (la capturadora pasa su sonido al emisor).
-xcrun swiftc -O -c -parse-as-library -module-name TraiggerCapture -wmo -target arm64-apple-macos13.0 -o $OBJ/capture.o ../../Assets/Traigger/Plugins/Apple/TraiggerCapture.swift ../../Assets/Traigger/Plugins/Apple/TraiggerStream.swift ../../Assets/Traigger/Plugins/Apple/TraiggerClip.swift ../../Assets/Traigger/Plugins/Apple/TraiggerLink.swift
+xcrun swiftc -O -c -parse-as-library -module-name TraiggerCapture -wmo -target arm64-apple-macos13.0 -o $OBJ/capture.o ../../Assets/Traigger/Plugins/Apple/TraiggerCapture.swift ../../Assets/Traigger/Plugins/Apple/TraiggerStream.swift ../../Assets/Traigger/Plugins/Apple/TraiggerClip.swift ../../Assets/Traigger/Plugins/Apple/TraiggerLink.swift ../../Assets/Traigger/Plugins/Apple/TraiggerRoomGuard.swift
 xcrun swiftc -target arm64-apple-macos13.0 -emit-library -Xlinker -bundle -Xlinker -undefined -Xlinker error $OBJ/movie.o $OBJ/subtitles.o $OBJ/capture.o $OBJ/cloud.o \
   -F "$VLC" -framework VLCKit -framework AVFoundation -lc++ -Xlinker -rpath -Xlinker @loader_path/../Frameworks -o "$B/MacOS/TraiggerMoviePlayer" 2>&1 | grep -v "warning: -dylib" || true
 test -f "$B/MacOS/TraiggerMoviePlayer"
