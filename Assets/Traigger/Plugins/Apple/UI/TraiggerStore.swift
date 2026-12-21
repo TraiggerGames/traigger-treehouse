@@ -16,6 +16,7 @@ struct TraiggerCharacter: Decodable, Hashable { var name: String?; var path: Str
 struct TraiggerControl: Decodable, Hashable { var group: String; var key: String; var label: String; var kind: String; var min: Double; var max: Double; var value: Double }
 
 struct TraiggerState: Decodable {
+    var room: TraiggerRoomState?
     var platform: String?
     var expressions: [String]?; var expression: Int?
     var demo: Bool?; var tracking: Bool?; var naturalSpeech: Bool?; var voiceEmotion: Bool?; var voiceEmotionStrength: Double?

@@ -26,6 +26,7 @@ namespace Traigger {
             public OutfitOption[] outfits;public string outfit;public OutfitSwitch[] outfitOptions;
             public bool streamSupported,streamLive;public string streamStatus;
             public float screenAspect;public float[] layerAvatar,layerMovie,layerCapture;
+            public Rooms.RoomState room;
             public string[] scenes;public string scene,cardKind,cardTitle,cardSubtitle,cardImage,cardTitleMedia;public bool cardCover;
             public float captureScale,movieScale,captureOpacity=1;public bool captureFront;public bool captureAvailable,captureOn,captureAudio,captureToVision,captureBackground,captureWindow;public string captureStatus,captureDevice;public VisionCapture.Device[] captureDevices;
         }
@@ -50,6 +51,7 @@ namespace Traigger {
 
         public BridgeState GetBridgeState(){
             var st=new BridgeState{platform=Application.platform.ToString()};
+            st.room=Rooms.RoomBridge.State(this);
             st.expressions=Array.ConvertAll(expressions,x=>x.name);st.expression=expressionIndex;
             st.demo=demo;st.tracking=tracking;st.naturalSpeech=naturalSpeech;st.voiceEmotion=voiceEmotion;st.voiceEmotionStrength=voiceEmotionStrength;
             st.emotion=EmotionLabel();st.intonation=emotion.status;
@@ -113,6 +115,7 @@ namespace Traigger {
         public void ApplyBridgeCommand(BridgeCommand c){
             if(ApplySceneCommand(c)||ApplyLayoutCommand(c))return;
             switch(c.cmd){
+            case "room.name":case "room.create":case "room.join":case "room.reply":case "room.kick":case "room.leave":Rooms.RoomBridge.Command(this,c.cmd,c.s);break;
             case "expression":if(c.i>=0&&c.i<expressions.Length)SetExpression(c.i);break;
             case "neutralPose":head=turn=nod=lateral=mouth=smile=blinkLeft=blinkRight=armLeft=armRight=legLeft=legRight=torso=hips=neck=tail=earLeft=earRight=earMood=0;ResetBodyPose();demo=false;expressionIndex=-1;break;
             case "demo":demo=c.b;break;

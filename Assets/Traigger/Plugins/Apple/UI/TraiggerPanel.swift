@@ -17,7 +17,7 @@ struct TraiggerPanel: View {
     private let compact = false
     #endif
     // Vídeo, capturadora y navegador están juntos en «Fuentes», cada uno con su propia pantalla.
-    private let sections: [(String, String)] = [("Inicio", "face.smiling"), ("Fuentes", "square.stack.3d.up"), ("Ajustar", "slider.horizontal.3"), ("Seguimiento", "camera.viewfinder"), ("Voz", "waveform"), ("Directo", "dot.radiowaves.left.and.right"), ("Ajustes", "gearshape")]
+    private let sections: [(String, String)] = [("Inicio", "face.smiling"), ("Fuentes", "square.stack.3d.up"), ("Ajustar", "slider.horizontal.3"), ("Seguimiento", "camera.viewfinder"), ("Voz", "waveform"), ("Directo", "dot.radiowaves.left.and.right"), ("Ajustes", "gearshape"), ("Sala", "person.3")]
 
     var body: some View {
         Group {
@@ -61,6 +61,7 @@ struct TraiggerPanel: View {
         case 4: VoiceTab(store: store)
         case 5: ScenesTab(store: store)
         case 6: SettingsTab(store: store)
+        case 7: RoomTab(store: store)
         default: HomeTab(store: store)
         }
     }
