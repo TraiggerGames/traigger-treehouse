@@ -8,10 +8,27 @@ namespace Traigger.Editor {
         [Serializable] class BoneInput { public string name; public int parent; public float x,y; }
         [Serializable] class LayerInput { public string name; public string texturePath; public int[] bones; public float[] rect,uv; public int order,face; public float topCenterExtension,cheekSpread,falloff; public float[] bottomCenterCutout,sideCutout; }
         [Serializable] class InputData { public BoneInput[] bones; public LayerInput[] layers; }
+        public static string LastMeshData;
+        static AvatarRig Saved;
+        // Comprueba en disco que el contenedor de mallas recién creado no está vacío.
+        public static void VerifyMeshData(){
+            if(LastMeshData==null)return;
+            AssetDatabase.SaveAssets();
+            long size=new FileInfo(LastMeshData).Length;
+            // Unity 6.7 a veces deja en memoria lo añadido a un asset recién creado: forzar que lo escriba.
+            if(size<100000&&Saved){
+                foreach(var r in Saved.layers)if(r){EditorUtility.SetDirty(r.sharedMesh);EditorUtility.SetDirty(r.sharedMaterial);}
+                AssetDatabase.SaveAssets();
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);AssetDatabase.SaveAssets();
+                size=new FileInfo(LastMeshData).Length;
+            }
+            if(size<100000)throw new Exception("Las mallas del personaje no se guardaron ("+LastMeshData+", "+size+" bytes): vuelve a compilar");
+        }
         [MenuItem("Traigger/Reparar y guardar escena con avatar visible")]
         public static void Repair(){
             if(EditorApplication.isPlaying){Debug.LogError("Sal de Play antes de reparar");return;}
             const string folder="Assets/Traigger/Art/";
+            if(!File.Exists(folder+"assembly.json"))return;   // repositorio público: sin el arte no hay nada que preparar
             var data=JsonUtility.FromJson<InputData>(File.ReadAllText(folder+"assembly.json"));
             var target=AssetDatabase.LoadAssetAtPath<RigDefinition>(folder+"TraiggerRig.asset");
             var texture=AssetDatabase.LoadAssetAtPath<Texture2D>(folder+"TraiggerParts-clean.png");
@@ -22,7 +39,7 @@ namespace Traigger.Editor {
             target.layers=new LayerSpec[data.layers.Length];
             for(int i=0;i<data.layers.Length;i++){var l=data.layers[i];target.layers[i]=new LayerSpec{name=l.name,texture=string.IsNullOrEmpty(l.texturePath)?texture:AssetDatabase.LoadAssetAtPath<Texture2D>(l.texturePath),rect=new Rect(l.rect[0],l.rect[1],l.rect[2],l.rect[3]),uvRect=new Rect(l.uv[0],l.uv[1],l.uv[2],l.uv[3]),bones=l.bones,order=l.order,face=(FaceDeform)l.face,columns=18,rows=22,falloff=l.falloff>0?l.falloff:2,topCenterExtension=l.topCenterExtension,cheekSpread=l.cheekSpread,bottomCenterCutout=l.bottomCenterCutout!=null?new Vector2(l.bottomCenterCutout[0],l.bottomCenterCutout[1]):Vector2.zero,sideCutout=l.sideCutout!=null&&l.sideCutout.Length==3?new Vector3(l.sideCutout[0],l.sideCutout[1],l.sideCutout[2]):Vector3.zero};}
             AutoRig.Validate(target);EditorUtility.SetDirty(target);AssetDatabase.SaveAssets();
-            var bootstrap=UnityEngine.Object.FindFirstObjectByType<StudioBootstrap>();
+            var bootstrap=UnityEngine.Object.FindAnyObjectByType<StudioBootstrap>();
             if(!bootstrap)throw new Exception("Abre primero TraiggerStudio");
             if(bootstrap.preparedRig)Undo.DestroyObjectImmediate(bootstrap.preparedRig.gameObject);
             if(bootstrap.preparedCamera)Undo.DestroyObjectImmediate(bootstrap.preparedCamera.gameObject);
@@ -30,8 +47,18 @@ namespace Traigger.Editor {
             var rig=AutoRig.Build(target,bootstrap.transform);rig.name="Traigger — rig editable";
             string path=AssetDatabase.GenerateUniqueAssetPath(folder+"TraiggerMeshData.asset");
             var container=ScriptableObject.CreateInstance<RigDefinition>();AssetDatabase.CreateAsset(container,path);
+            // Unity 6.7: registrar ya el archivo; si no, lo que se añade después no se escribe en disco.
+            AssetDatabase.ImportAsset(path,ImportAssetOptions.ForceSynchronousImport);
             if(rig.closedMouth)AssetDatabase.AddObjectToAsset(rig.closedMouth.sharedMaterial,container);
             foreach(var r in rig.layers){AssetDatabase.AddObjectToAsset(r.sharedMesh,container);AssetDatabase.AddObjectToAsset(r.sharedMaterial,container);}
+            // Escribir ya las mallas en disco: si quedan solo en memoria, la compilación puede leer el contenedor vacío
+            // y el iPhone arranca sin personaje.
+            EditorUtility.SetDirty(container);
+            if(rig.closedMouth)EditorUtility.SetDirty(rig.closedMouth.sharedMaterial);
+            foreach(var r in rig.layers){EditorUtility.SetDirty(r.sharedMesh);EditorUtility.SetDirty(r.sharedMaterial);}
+            AssetDatabase.SaveAssets();
+            Saved=rig;
+            LastMeshData=path;
             var camera=new GameObject("Avatar Camera").AddComponent<Camera>();camera.transform.SetParent(bootstrap.transform,false);
             camera.transform.position=new Vector3(0,2.45f,-10);camera.orthographic=true;camera.orthographicSize=2.8f;camera.clearFlags=CameraClearFlags.SolidColor;camera.backgroundColor=new Color(.07f,.08f,.12f,0);
             var controls=new GameObject("Control Camera").AddComponent<Camera>();controls.transform.SetParent(bootstrap.transform,false);controls.cullingMask=0;controls.depth=-1;controls.backgroundColor=camera.backgroundColor;

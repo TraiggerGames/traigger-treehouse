@@ -5,7 +5,7 @@ namespace Traigger.Editor {
   public static void Run(){
    if(EditorApplication.isPlaying)throw new Exception("Sal de Play para comprobar la superposición de carrillos");
    var rig=UnityEngine.Object.FindAnyObjectByType<AvatarRig>();if(!rig)throw new Exception("Abre la escena de Traigger");
-   var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsSortMode.None),c=>c.name=="Avatar Camera");
+   var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(),c=>c.name=="Avatar Camera");
    var position=camera.transform.position;float size=camera.orthographicSize;var rect=camera.rect;
    var meshes=Array.ConvertAll(rig.layers,r=>r.sharedMesh);var materials=Array.ConvertAll(rig.layers,r=>r.sharedMaterial);
    var weights=Array.ConvertAll(rig.layers,r=>{var a=new float[r.sharedMesh.blendShapeCount];for(int i=0;i<a.Length;i++)a[i]=r.GetBlendShapeWeight(i);return a;});

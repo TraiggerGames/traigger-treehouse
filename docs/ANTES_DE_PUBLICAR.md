@@ -27,7 +27,7 @@ Lista de lo que queda por decidir o hacer antes de que el repositorio sea públi
 ## Para que otros empiecen fácil
 
 - [x] README, guía de paquetes de personaje, compilación, arquitectura, terceros y cómo colaborar.
-- [x] Paquete de ejemplo en `Examples/Traigger` (y `Traigger.traigger`).
+- [x] Paquetes de ejemplo libres en `Examples/DonCarton` y `Examples/Plantilla`; el arte de Traigger, fuera del repositorio.
 - [ ] Capturas o un vídeo corto para el README.
 - [x] Plantillas de *issues* y de *pull requests* (`.github/`).
 

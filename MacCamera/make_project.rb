@@ -59,5 +59,7 @@ end
 driver_ref = project.main_group.new_file('AudioDriver/build/TraiggerAudio.driver')
 driver_ref.last_known_file_type = 'wrapper.cfbundle'
 app.resources_build_phase.add_file_reference(driver_ref)
+# Mismo icono que Traigger con un distintivo de cámara (Tools/TreehouseIcon/Badges.py).
+app.resources_build_phase.add_file_reference(project.main_group.new_file('../Tools/TreehouseIcon/TraiggerCamera.icns')) if File.exist?(File.expand_path('../Tools/TreehouseIcon/TraiggerCamera.icns', __dir__)) # el icono es arte de Traigger: no va en el repositorio
 project.save
 puts "Creado #{path}"

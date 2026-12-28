@@ -160,7 +160,8 @@ namespace Traigger {
         }
         void CreateTongue(){
             if(tongueRenderer||!rig.closedMouth||closedRest==null)return;
-            var texture=Resources.Load<Texture2D>("TraiggerTongue-v2");if(!texture)return;
+            var texture=StudioBootstrap.TraiggerHair?Resources.Load<Texture2D>("TraiggerTongue-v2"):null;
+            if(!texture)texture=Resources.Load<Texture2D>("GenericTongue");if(!texture)return;
             // Recorte UV del dibujo generado: conserva el PNG y su canal alfa sin repintarlo.
             float k=texture.width/1254f;
             tongueSprite=Sprite.Create(texture,new Rect(310*k,335*k,634*k,576*k),new Vector2(.5f,1),5000*k);

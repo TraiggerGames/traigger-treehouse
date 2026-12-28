@@ -2,7 +2,9 @@
 
 Traigger puede cargar cualquier personaje 2D dibujado por piezas. No necesitas Unity ni programar: solo tus dibujos en PNG y un archivo de texto que describe cómo se montan.
 
-**Empieza por la plantilla libre** [`Examples/Plantilla`](../Examples/Plantilla) (CC0): tiene una imagen por pieza con el mismo nombre que su capa; sustituye cada PNG por tu dibujo y ajusta `rect` si cambian las proporciones. `Examples/Traigger` sirve como referencia técnica de un personaje real (un único atlas con todas las piezas), pero **Traigger es un personaje propio y no se puede reutilizar** ([LICENSE-ART.md](../LICENSE-ART.md)).
+**¿Primera vez?** Sigue la guía corta: [Pon tu propio personaje](TU_PERSONAJE.md). Esta página es la referencia completa.
+
+**Empieza por Don Cartón** ([`Examples/DonCarton`](../Examples/DonCarton)) **o por la plantilla libre** [`Examples/Plantilla`](../Examples/Plantilla) (CC0): tiene una imagen por pieza con el mismo nombre que su capa; sustituye cada PNG por tu dibujo y ajusta `rect` si cambian las proporciones.
 
 ## 1. Qué hay en un paquete
 
@@ -100,6 +102,7 @@ Cada hueso tiene `name`, `parent` (el índice de su padre en la lista, o `-1` pa
 | `topCenterExtension` | `0` | Alarga el centro superior (para solapar cuello y cabeza). |
 | `bottomCenterCutout` | `[0,0]` | Hueco central inferior (ancho, alto normalizados): evita pelo sobre el cuello. |
 | `cheekSpread` | `0` | Abre los lados (carrillos) para que asome el pelo. |
+| `iris`, `pupil` | — | Solo en los ojos: `[x, y, radio x, radio y]` de 0 a 1 dentro de la pieza (origen abajo a la izquierda). Con ellos el personaje mueve la mirada; mira los de Don Cartón. |
 | `sideCutout` | `[0,0,0]` | Quita los laterales (ancho, alto mín., alto máx.) cuando otra pieza los sustituye (mangas). |
 
 ## 5. Nombres estándar (activan las mejoras)

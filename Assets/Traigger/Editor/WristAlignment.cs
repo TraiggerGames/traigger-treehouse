@@ -25,7 +25,7 @@ namespace Traigger.Editor {
     string label=side==0?"Left":"Right",bone=side==0?"Right":"Left";
     var hand=Array.Find(body.parts,r=>r.name=="Kemono_Hand"+label);
     var wrist=Array.Find(rig.bones,b=>b.name==bone+"Hand");var elbow=Array.Find(rig.bones,b=>b.name==bone+"LowerArm");
-    var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsSortMode.None),c=>c.name=="Avatar Camera");
+    var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(),c=>c.name=="Avatar Camera");
     var camPos=camera.transform.position;float camSize=camera.orthographicSize;
     void Capture(string name){camera.transform.position=new Vector3(wrist.position.x,wrist.position.y-.06f,camPos.z);camera.orthographicSize=.28f;StudioSetup.Render("Validation/Wrists/"+label+"-"+name+".png");}
     try{

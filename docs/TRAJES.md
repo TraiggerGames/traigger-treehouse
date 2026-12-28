@@ -3,8 +3,7 @@
 Un outfit cambia la ropa de un personaje **sin duplicarlo**: la cara, el pelo, las orejas y la cola siguen siendo los del
 personaje (si mejoras su cara, todos sus outfits lo heredan). Se elige en **Inicio → Outfit**.
 
-Ejemplo completo: `Assets/StreamingAssets/Outfits/Traigger/Calabaza/` (arte con todos los derechos reservados: úsalo
-solo como referencia técnica).
+El ejemplo de abajo es el traje de Halloween de Traigger; su arte no se incluye en el repositorio (derechos reservados).
 
 ## Dónde va
 

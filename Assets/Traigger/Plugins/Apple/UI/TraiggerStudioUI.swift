@@ -1,3 +1,5 @@
+import ImageIO
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -444,6 +446,8 @@ struct CharactersSection: View {
                     }
                 }
             }
+            if current == "3d:PerridanCustom", st.shirtDesign?.isEmpty == false { KouShirtEditor(store: store) }
+            ClothesColorSection(store: store, kou: current == "3d:PerridanCustom")
             // Outfits del personaje en uso: la misma cara, pelo, orejas y cola con otra ropa (y sus opciones).
             if let outfits = st.outfits, outfits.count > 1 {
                 Text("Outfit").font(.headline).padding(.top, 4)
@@ -504,5 +508,326 @@ struct CharactersSection: View {
         if let path = character.preview, !path.isEmpty, let image = UIImage(contentsOfFile: path) { Image(uiImage: image).resizable().scaledToFit().padding(6) }
         else { Image(systemName: character.builtIn == true ? "pawprint.fill" : "person.crop.square").font(.largeTitle).foregroundStyle(.secondary) }
         #endif
+    }
+}
+
+// El dibujo se pega a la camiseta sin recargar la escena ni cambiar el personaje.
+private struct KouShirtEditor: View {
+    @ObservedObject var store: TraiggerStore
+    @State private var choosing = false
+    @State private var message = ""
+    @State private var size = 1.0
+    @State private var horizontal = 0.0
+    @State private var tint = 0x4A80AD
+    @State private var height = 0.0
+    @State private var loading = false
+    @State private var deleting: String?
+
+    var body: some View {
+        let st = store.state
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Camiseta", systemImage: "tshirt").font(.headline)
+            // Usar RGB también en el panel de Mac, que se comunica con Unity por JSON.
+            DisclosureGroup {
+                ForEach([16,8,0], id: \.self) { shift in
+                    HStack {
+                        Text(shift == 16 ? "Rojo" : shift == 8 ? "Verde" : "Azul")
+                        Slider(value: Binding(get: { Double((tint >> shift) & 255) }, set: { v in
+                            tint = (tint & ~(255 << shift)) | (Int(v) << shift)
+                        }), in: 0...255, step: 1)
+                    }
+                }
+                Button("Azul original") { tint = 0x4A80AD }
+            } label: {
+                HStack {
+                    Circle().fill(Color(red: Double(tint >> 16)/255, green: Double((tint >> 8) & 255)/255, blue: Double(tint & 255)/255))
+                        .frame(width: 16, height: 16).overlay(Circle().stroke(.secondary))
+                    Text("Color de la camiseta")
+                }
+            }
+            Picker("Estampado", selection: Binding(get: { st.shirtDesign ?? "plain" },
+                set: { store.send("shirt.design", s: $0) })) {
+                Text("Lisa").tag("plain")
+                Text("Huella").tag("paw")
+                if st.shirtImage == true { Text("Mi dibujo").tag("custom") }
+            }.pickerStyle(.segmented)
+            // Decals guardados: tocar para ponérselo; mantener pulsado (o clic derecho) para borrarlo.
+            let decals = st.shirtDecals ?? []
+            if !decals.isEmpty {
+                Text("Mis decals").font(.subheadline.bold())
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(decals, id: \.self) { path in
+                            let name = (path as NSString).lastPathComponent
+                            let active = st.shirtDesign == "custom" && name == (st.shirtDecal ?? "")
+                            Button { store.send("shirt.decal", s: name) } label: {
+                                decalThumbnail(path)
+                                    .frame(width: 72, height: 72)
+                                    .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(active ? Color.accentColor : .clear, lineWidth: 3))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(active ? "Decal puesto" : "Ponerse este decal")
+                            .contextMenu {
+                                Button("Ponérmelo") { store.send("shirt.decal", s: name) }
+                                Button("Borrar", role: .destructive) { deleting = name }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            HStack {
+                if #available(iOS 16.0, macOS 13.0, *) {
+                    DecalPhotoButton(loading: $loading) { data in importDecal(data: data) }
+                }
+                Button { choosing = true } label: { Label("Archivos…", systemImage: "folder") }
+                if loading { ProgressView().controlSize(.small) }
+            }
+            .buttonStyle(.bordered)
+            Text("Cada imagen que añadas se guarda en «Mis decals». PNG o JPG; usa un PNG transparente para que se vea la tela alrededor.")
+                .font(.caption).foregroundStyle(.secondary)
+            if let error = message.isEmpty ? st.shirtError : message, !error.isEmpty {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            if st.shirtDesign != "plain" {
+                HStack {
+                    Text("Tamaño")
+                    Slider(value: $size, in: 0.5...2, step: 0.01).accessibilityLabel("Tamaño del estampado")
+                    Text(size.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit()
+                }
+                HStack {
+                    Text("Altura")
+                    Slider(value: $height, in: -1...1, step: 0.01).accessibilityLabel("Altura del estampado")
+                    Button("Centrar") { horizontal = 0; height = 0 }
+                }
+                HStack {
+                    Text("Horizontal")
+                    Slider(value: $horizontal, in: -1...1, step: 0.01)
+                }
+            }
+        }
+        .onAppear { size = st.shirtSize ?? 1; height = st.shirtHeight ?? 0; horizontal = st.shirtX ?? 0; tint = st.shirtColor ?? 0x4A80AD }
+        .onChange(of: horizontal) { _ in fit() }
+        .onChange(of: tint) { value in store.send("shirt.color", i: value) }
+        .onChange(of: size) { _ in fit() }
+        .onChange(of: height) { _ in fit() }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.png, .jpeg, .heic]) { result in
+            guard case .success(let url) = result else { return }
+            // El permiso solo dura mientras leemos el archivo. Unity guarda su propia copia.
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            importDecal(source: CGImageSourceCreateWithURL(url as CFURL, nil))
+        }
+        .alert("¿Borrar este decal?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("Borrar", role: .destructive) { if let name = deleting { store.send("shirt.decal.delete", s: name) }; deleting = nil }
+            Button("Cancelar", role: .cancel) { deleting = nil }
+        } message: { Text("Se quita de «Mis decals». Si lo llevas puesto, la camiseta vuelve a ser lisa.") }
+    }
+
+    private func importDecal(data: Data) { importDecal(source: CGImageSourceCreateWithData(data as CFData, nil)) }
+
+    // Se reduce a 1536 px como máximo y se pasa a PNG (Unity no lee HEIC). Unity lo guarda en la biblioteca.
+    private func importDecal(source: CGImageSource?) {
+        message = ""
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 1536]
+        let target = FileManager.default.temporaryDirectory.appendingPathComponent("Kou-Print.png")
+        guard let source, let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let destination = CGImageDestinationCreateWithURL(target as CFURL, UTType.png.identifier as CFString, 1, nil)
+        else { message = "No se pudo leer la imagen."; return }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { message = "No se pudo preparar la imagen."; return }
+        store.send("shirt.import", s: target.path)
+    }
+
+    @ViewBuilder private func decalThumbnail(_ path: String) -> some View {
+        #if os(macOS)
+        if let image = NSImage(contentsOfFile: path) { Image(nsImage: image).resizable().scaledToFit().padding(6) }
+        else { Image(systemName: "photo").foregroundStyle(.secondary) }
+        #else
+        if let image = UIImage(contentsOfFile: path) { Image(uiImage: image).resizable().scaledToFit().padding(6) }
+        else { Image(systemName: "photo").foregroundStyle(.secondary) }
+        #endif
+    }
+
+    private func fit() {
+        store.send("shirt.fit", i: Int((height * 100).rounded()), f: size, s: String(Int((horizontal * 100).rounded())))
+    }
+}
+
+// Elegir el decal en la fototeca. Llega como datos (JPG, PNG o HEIC) y se convierte a PNG.
+@available(iOS 16.0, macOS 13.0, *)
+private struct DecalPhotoButton: View {
+    @Binding var loading: Bool
+    var failed: () -> Void = {}
+    let picked: (Data) -> Void
+    @State private var item: PhotosPickerItem?
+    var body: some View {
+        PhotosPicker(selection: $item, matching: .images) { Label("Fototeca…", systemImage: "photo.on.rectangle") }
+            .onChange(of: item) { value in
+                guard let value else { return }
+                loading = true
+                Task {
+                    let data = try? await value.loadTransferable(type: Data.self)
+                    await MainActor.run { loading = false; item = nil; if let data { picked(data) } else { failed() } }
+                }
+            }
+    }
+}
+
+// Cada prenda conserva sus ajustes aunque se cambie de pestaña o se cierre la aplicación.
+private struct FabricEditor: View {
+    @ObservedObject var store: TraiggerStore
+    let part: Int
+    @State private var choosing = false
+    @State private var loading = false
+    @State private var message = ""
+    @State private var deleting: String?
+    private var selected: FabricState? {
+        guard let items = store.state.fabrics, items.indices.contains(part) else { return nil }
+        return items[part]
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                if #available(iOS 16.0, macOS 13.0, *) {
+                    DecalPhotoButton(loading: $loading, failed: { message = "No se pudo leer la foto." }) { data in
+                        prepare(CGImageSourceCreateWithData(data as CFData, nil))
+                    }
+                }
+                Button { choosing = true } label: { Label("Archivos…", systemImage: "folder") }
+                if loading { ProgressView() }
+            }.buttonStyle(.bordered).disabled(loading)
+            let files = store.state.fabricFiles ?? []
+            if !files.isEmpty {
+                Text("Mis texturas").font(.subheadline.bold())
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 10) {
+                        ForEach(files, id: \.self) { path in
+                            let name = (path as NSString).lastPathComponent
+                            let active = name == selected?.name
+                            Button { message = ""; store.send("fabric.use", i: part, s: name) } label: {
+                                FabricThumbnail(path: path).frame(width: 68, height: 68)
+                                    .background(Color.secondary.opacity(0.12))
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(active ? Color.accentColor : .clear, lineWidth: 3))
+                            }.buttonStyle(.plain)
+                            .accessibilityLabel(active ? "Textura puesta" : "Aplicar textura")
+                            .contextMenu { Button("Borrar de Mis texturas", role: .destructive) { deleting = name } }
+                        }
+                    }.padding(3)
+                }.frame(height: 76)
+            }
+            if let f = selected, !f.name.isEmpty {
+                Toggle("Repetir por toda la prenda", isOn: Binding(get: { f.repeat }, set: { store.send("fabric.repeat", i: part, b: $0) }))
+                slider("Tamaño", "size", f.size, 0.2...4)
+                slider("Horizontal", "x", f.x, -1...1)
+                slider("Vertical", "y", f.y, -1...1)
+                HStack {
+                    Button("Restablecer ajuste") { store.send("fabric.center", i: part) }
+                    Button("Quitar textura") { store.send("fabric.clear", i: part) }
+                }.buttonStyle(.bordered)
+            }
+            Text("Al importar se guarda una copia en este dispositivo. Las zonas transparentes dejan ver el color de la prenda.").font(.caption).foregroundStyle(.secondary)
+            if let error = message.isEmpty ? store.state.fabricError : message, !error.isEmpty {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+        }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.image]) { result in
+            guard case .success(let url) = result else { return }
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            prepare(CGImageSourceCreateWithURL(url as CFURL, nil))
+        }
+        .alert("¿Borrar la textura de la galería?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("Borrar", role: .destructive) { if let name = deleting { store.send("fabric.delete", i: part, s: name) }; deleting = nil }
+            Button("Cancelar", role: .cancel) { deleting = nil }
+        } message: { Text("Se quitará de todos los personajes que la usen. El original en Fotos o Archivos se conserva.") }
+    }
+    private func slider(_ label: String, _ key: String, _ value: Double, _ range: ClosedRange<Double>) -> some View {
+        HStack {
+            Text(label).frame(width: 84, alignment: .leading)
+            Slider(value: Binding(get: { value }, set: { store.send("fabric." + key, i: part, f: $0) }), in: range, step: 0.01)
+            Text(value.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit()
+        }
+    }
+    private func prepare(_ source: CGImageSource?) {
+        message = ""
+        // Corregir la orientación de la foto antes de pasarla a Unity. El PNG conserva el alfa.
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 1536]
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("TraiggerFabric-" + UUID().uuidString + ".png")
+        guard let source, let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+        else { message = "No se pudo leer la imagen."; return }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else { message = "No se pudo preparar la textura."; return }
+        store.send("fabric.import", i: part, s: url.path)
+    }
+}
+
+// Leer una miniatura una sola vez, sin decodificar la foto grande en cada actualización del avatar.
+private struct FabricThumbnail: View {
+    let path: String
+    @State private var image: CGImage?
+    var body: some View {
+        Group {
+            if let image { Image(decorative: image, scale: 1).resizable().scaledToFit() }
+            else { Image(systemName: "photo") }
+        }.onAppear {
+            let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 160]
+            if image == nil, let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) {
+                image = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary)
+            }
+        }
+    }
+}
+
+// Color de camiseta y pantalón (Traigger 2D y Kou 3D). -1 = color original del personaje.
+struct ClothesColorSection: View {
+    @ObservedObject var store: TraiggerStore
+    var kou: Bool
+    @State private var part = 0
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Ropa y texturas", systemImage: "paintpalette").font(.headline)
+            Picker("Prenda", selection: $part) {
+                Text("Camiseta").tag(0)
+                Text("Pantalón").tag(1)
+            }.pickerStyle(.segmented)
+            if part == 1 { row("Color del pantalón", part: "shorts", value: store.state.clothesShorts) }
+            else if !kou { row("Color de la camiseta", part: "shirt", value: store.state.clothesShirt) }
+            else { Text("La textura queda debajo del estampado del pecho.").font(.caption) }
+            FabricEditor(store: store, part: part).id(part)
+        }
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+    private static let swatches = [0x2E3A59, 0x1F1F24, 0x7A4B2A, 0x3E6B48, 0x8E2F3C, 0xD8C7A6, 0x5B7FBF, 0xE07A9A]
+    @ViewBuilder private func row(_ title: String, part: String, value: Int?) -> some View {
+        let rgb = value ?? -1
+        HStack(spacing: 8) {
+            Text(title)
+            ColorPicker(title, selection: Binding(get: { Self.cg(rgb < 0 ? 0x808080 : rgb) }, set: { store.send("clothes.color", i: Self.rgb($0), s: part) }), supportsOpacity: false).labelsHidden()
+            Spacer()
+            Button("Color original") { store.send("clothes.color", i: -1, s: part) }.buttonStyle(.bordered).disabled(rgb < 0)
+        }
+        HStack(spacing: 8) {
+            ForEach(Self.swatches, id: \.self) { c in
+                Button { store.send("clothes.color", i: c, s: part) } label: {
+                    Circle().fill(Color(Self.cg(c))).frame(width: 22, height: 22).overlay(Circle().stroke(c == rgb ? Color.accentColor : .clear, lineWidth: 2))
+                }.buttonStyle(.plain)
+            }
+
+        }
+    }
+    private static func cg(_ rgb: Int) -> CGColor {
+        CGColor(srgbRed: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+    private static func rgb(_ color: CGColor) -> Int {
+        let c = color.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)?.components ?? [0.5, 0.5, 0.5]
+        func b(_ i: Int) -> Int { Int((min(max(c.count > i ? c[i] : 0, 0), 1) * 255).rounded()) }
+        return b(0) << 16 | b(1) << 8 | b(2)
     }
 }

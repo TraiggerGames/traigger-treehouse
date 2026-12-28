@@ -27,7 +27,7 @@ namespace Traigger.Editor {
             controlCam.cullingMask=0;controlCam.depth=-1;controlCam.backgroundColor=new Color(.07f,.08f,.12f);
             PlayerSettings.productName="Traigger VTuber Studio";PlayerSettings.companyName="Traigger";
             PlayerSettings.runInBackground=true;PlayerSettings.defaultScreenWidth=1280;PlayerSettings.defaultScreenHeight=900;
-            PlayerSettings.fullScreenMode=FullScreenMode.Windowed;
+            PlayerSettings.fullScreenMode=FullScreenMode.Windowed;PlayerSettings.resizableWindow=true;
             EditorSceneManager.SaveScene(SceneManager.GetActiveScene(),Folder+"/Studio.unity");
             EditorBuildSettings.scenes=new[]{new EditorBuildSettingsScene(Folder+"/Studio.unity",true)};
             AssetDatabase.SaveAssets();Selection.activeGameObject=rig.gameObject;
@@ -78,8 +78,8 @@ namespace Traigger.Editor {
         }
         [MenuItem("Traigger/2 · Comprobar deformación y guardar prueba")]
         public static void Validate(){
-            var rig=UnityEngine.Object.FindFirstObjectByType<AvatarRig>();if(!rig){
-                var bootstrap=UnityEngine.Object.FindFirstObjectByType<StudioBootstrap>();
+            var rig=UnityEngine.Object.FindAnyObjectByType<AvatarRig>();if(!rig){
+                var bootstrap=UnityEngine.Object.FindAnyObjectByType<StudioBootstrap>();
                 if(bootstrap&&bootstrap.definition)rig=AutoRig.Build(bootstrap.definition);
                 else throw new Exception("Abre la escena de Traigger o crea la demo");
             }
@@ -106,10 +106,10 @@ namespace Traigger.Editor {
             Debug.Log("TRAIGGER_VALIDATION_OK");
         }
         public static void Render(string path){
-            var camera=UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsSortMode.None).First(c=>c.name=="Avatar Camera");
+            var camera=UnityEngine.Object.FindObjectsByType<Camera>().First(c=>c.name=="Avatar Camera");
             // En edición Unity puede reutilizar la pose GPU del último fotograma. Hornear copias
             // temporales evita entregar capturas de reposo como si fueran poses distintas.
-            var source=UnityEngine.Object.FindObjectsByType<SkinnedMeshRenderer>(FindObjectsSortMode.None).Where(r=>r.enabled&&r.gameObject.activeInHierarchy).ToArray();
+            var source=UnityEngine.Object.FindObjectsByType<SkinnedMeshRenderer>().Where(r=>r.enabled&&r.gameObject.activeInHierarchy).ToArray();
             var copies=new System.Collections.Generic.List<GameObject>();var baked=new System.Collections.Generic.List<Mesh>();
             var rt=new RenderTexture(800,1000,24){antiAliasing=4};var previous=RenderTexture.active;var previousTarget=camera.targetTexture;Texture2D tex=null;
             try{
@@ -130,20 +130,32 @@ namespace Traigger.Editor {
         [MenuItem("Traigger/3 · Compilar macOS")]
         public static void BuildMac(){
             if(EditorApplication.isPlaying)throw new Exception("Sal de Play antes de compilar");
+            if(!Directory.Exists("Assets/Traigger/Plugins/macOS/TraiggerMoviePlayer.bundle"))
+                throw new Exception("Falta el plugin del Mac: ejecuta Tools/fetch_thirdparty.sh y luego MacCamera/MoviePlugin/build.sh");
             // La misma escena que iPhone/iPad (el Traigger de verdad), no la escena de prueba de la configuración.
             EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo();
             EditorSceneManager.OpenScene(IOSBuild.Scene);
-            RepairScene.Repair();
+            RepairScene.Repair();RepairScene.VerifyMeshData();
             const string app="Builds/Traigger VTuber Studio.app";
             var result=BuildPipeline.BuildPlayer(new[]{IOSBuild.Scene},app,BuildTarget.StandaloneOSX,BuildOptions.None);
             if(result.summary.result!=UnityEditor.Build.Reporting.BuildResult.Succeeded)throw new Exception("Compilación macOS fallida");
             // El menú del Mac es Traigger Control (NativeUI/Control): se mete dentro de la app para que Esc lo abra.
-            const string control="NativeUI/Control/build/Build/Products/Release/Traigger Control.app";
+            // Al probar desde Xcode también admitimos el panel Debug si no hay una versión Release.
+            string control="NativeUI/Control/build/Build/Products/Release/Traigger Control.app";
+            if(!Directory.Exists(control))control="NativeUI/Control/build/Build/Products/Debug/Traigger Control.app";
             if(Directory.Exists(control)){
                 string helpers=Path.Combine(app,"Contents/Helpers");Directory.CreateDirectory(helpers);
                 string target=Path.Combine(helpers,"Traigger Control.app");if(Directory.Exists(target))Directory.Delete(target,true);
                 FileUtil.CopyFileOrDirectory(control,target);
             }else Debug.LogWarning("Traigger: compila NativeUI/Control para tener el menú dentro de la app de Mac");
+            // La instaladora de la cámara virtual va dentro: Traigger la copia a /Aplicaciones y activa la cámara desde su panel.
+            string camera=new[]{"MacCamera/build/Build/Products/Release/Traigger Camera.app","MacCamera/build/Build/Products/Debug/Traigger Camera.app","/Applications/Traigger Camera.app"}.FirstOrDefault(Directory.Exists);
+            if(camera!=null){
+                string target=Path.Combine(app,"Contents/Helpers/Traigger Camera.app");Directory.CreateDirectory(Path.GetDirectoryName(target));
+                if(Directory.Exists(target))Directory.Delete(target,true);
+                // ditto conserva firmas y enlaces simbólicos del paquete.
+                using var copy=System.Diagnostics.Process.Start("/usr/bin/ditto",$"\"{camera}\" \"{target}\"");copy.WaitForExit();
+            }else Debug.LogWarning("Traigger: compila MacCamera (Traigger Camera) para poder instalar la cámara virtual desde la app de Mac");
             // iCloud (perfil de voz, escenas y carteles): la app se firma con tu equipo y un perfil con esos permisos.
             if(CloudSyncSetting.Enabled){
                 string Q(string v)=>"\""+v.Replace("\"","\\\"")+"\"";

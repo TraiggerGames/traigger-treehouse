@@ -10,6 +10,7 @@
 | Xcode: el identificador `com.traigger…` no está disponible | Usa tus propios identificadores: [COMPILAR.md](COMPILAR.md#identificadores-de-la-app). |
 | La sincronización con iCloud no funciona | El identificador de la app y el contenedor `iCloud.<identificador>` deben existir en tu cuenta de Apple, y la app firmada con iCloud. |
 | `fetch_thirdparty.sh`: «la suma SHA-256 no coincide» | La descarga cambió o llegó corrupta. Vuelve a intentarlo; si persiste, revisa la versión en [TERCEROS.md](TERCEROS.md). |
+| Abro Treehouse otra vez y no sale una segunda ventana | Es a propósito: dos a la vez se pelean por la cámara y la captura falla. Se muestra la que ya estaba abierta. |
 
 ## Vídeo
 

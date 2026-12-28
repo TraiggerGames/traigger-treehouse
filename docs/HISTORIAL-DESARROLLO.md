@@ -1,10 +1,12 @@
 # Traigger VTuber Studio — pelo y balance lateral, 19 de octubre de 2026
 
+> Notas de desarrollo. Los dibujos, mallas y escenas de Traigger que se nombran aquí no están en el repositorio ([licencia](../LICENSE-ART.md)).
+
 Proyecto Unity 6 para macOS. Avatar 2D provisional, reconstruido a partir de tus dos ilustraciones. El rig y los controles ya se han ejecutado en Unity, pero el acabado artístico no está terminado.
 
 ## Probarlo
 
-1. Añade esta carpeta en Unity Hub y abre con Unity 6000.5.1f1.
+1. Añade esta carpeta en Unity Hub y abre con Unity 6000.7.1f1.
 2. Abre `Assets/Traigger/Scenes/TraiggerStudio.unity`. El avatar, sus mallas y cámaras están guardados en la escena.
 3. Pulsa Play. «Movimiento orgánico y respiración» activa el movimiento de reposo. Los deslizadores «Mirar a los lados» y «Mirar arriba / abajo» permiten probar la nueva deformación.
 4. «Moverse de lado a lado» controla el balance corporal y «Amplitud lateral» aumenta su recorrido. Los pies compensan mediante un solucionador de dos segmentos para mantener el apoyo durante el reposo. Los controles manuales de piernas tienen prioridad. «Suavidad de transición» controla cuánto tarda en acompañar el objetivo. «Pelo suelto / recorrido» ajusta la respuesta y la soltura del pelo (valor inicial 1,5). «Inercia» ajusta pelo, orejas y cola. «Pose neutra» apaga el movimiento de reposo y devuelve los controles al centro.
@@ -34,7 +36,6 @@ Las capas son piezas lógicas independientes, aunque la mayoría reutiliza regio
 - Fuera de Play: `Traigger → 2 · Comprobar deformación y guardar prueba` verifica pesos, deformación no rígida del brazo y boca, y genera results.txt y renders.
 - En Play: `Traigger → Pruebas → Comprobar transiciones y giro en Play` prueba giro y después balance corporal de ambos lados; detecta transiciones, verifica vértices finitos, mide recorrido lateral y error de apoyo, comprueba que los correctivos no mueven la raíz del pelo y registra su respuesta. Guarda motion-results.txt y renders de giro y balance. Durante esa prueba se desactivan temporalmente el movimiento orgánico, la red y el parpadeo; se restauran al acabar.
 - `Validation/` contiene los resultados reales de estas pruebas. No sustituyen la revisión artística ni pruebas de iPhone/OBS.
-- `Vista-previa-Traigger.html` muestra una comparación estática de los renders reales de Unity de esta revisión. La animación se prueba en Unity.
 
 ## iPhone y salida
 

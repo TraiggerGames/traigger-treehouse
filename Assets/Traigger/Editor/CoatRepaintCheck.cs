@@ -23,7 +23,7 @@ namespace Traigger.Editor {
    var meshes=rig.layers.Select(l=>l.sharedMesh).ToArray();var materials=rig.layers.Select(l=>l.sharedMaterial).ToArray();
    var weights=rig.layers.Select(l=>Enumerable.Range(0,l.sharedMesh.blendShapeCount).Select(l.GetBlendShapeWeight).ToArray()).ToArray();
    var positions=rig.bones.Select(b=>b.localPosition).ToArray();var rotations=rig.bones.Select(b=>b.localRotation).ToArray();
-   var camera=UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsSortMode.None).First(c=>c.name=="Avatar Camera");
+   var camera=UnityEngine.Object.FindObjectsByType<Camera>().First(c=>c.name=="Avatar Camera");
    var cp=camera.transform.position;float size=camera.orthographicSize;var viewport=camera.rect;
    var hair=rig.gameObject.AddComponent<HairDetailRig>();hair.rig=rig;
    var expressions=rig.gameObject.AddComponent<FacialExpressionRig>();expressions.rig=rig;expressions.manual=true;

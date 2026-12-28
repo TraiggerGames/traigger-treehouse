@@ -26,9 +26,9 @@ namespace Traigger {
         const string Lib="__Internal";
         public static bool Supported=>true;
 #else
-        const string Lib="__Internal";
         public static bool Supported=>false;
 #endif
+#if UNITY_EDITOR_OSX || UNITY_STANDALONE_OSX || ((UNITY_IOS || UNITY_VISIONOS) && !UNITY_EDITOR)
         [DllImport(Lib)]static extern int TraiggerMoviePlay(string location);
         [DllImport(Lib)]static extern void TraiggerMoviePause(int paused);
         [DllImport(Lib)]static extern void TraiggerMovieStop();
@@ -46,6 +46,26 @@ namespace Traigger {
         [DllImport(Lib)]static extern void TraiggerMovieSelectTrack(int type,string id);
         [DllImport(Lib)]static extern int TraiggerMovieAddSubtitle(string location);
         [DllImport(Lib)]static extern void TraiggerMovieSendAudio(int enabled);
+#else
+        // Sin el reproductor de Apple devolvemos valores vacíos para que el avatar funcione por separado.
+        static int TraiggerMoviePlay(string location)=>0;
+        static void TraiggerMoviePause(int paused){}
+        static void TraiggerMovieStop(){}
+        static int TraiggerMovieIsPlaying()=>0;
+        static double TraiggerMovieTime()=>0;
+        static double TraiggerMovieLength()=>0;
+        static void TraiggerMovieSeek(double seconds){}
+        static void TraiggerMovieVolume(int percent){}
+        static long TraiggerMovieFrameInfo(out int width,out int height){width=height=0;return 0;}
+        static int TraiggerMovieCopyFrame(byte[] destination,int capacity)=>0;
+        static int TraiggerMovieBrowse(string location)=>0;
+        static IntPtr TraiggerMovieBrowseResult()=>IntPtr.Zero;
+        static void Free(IntPtr pointer){}
+        static IntPtr TraiggerMovieTracks(int type)=>IntPtr.Zero;
+        static void TraiggerMovieSelectTrack(int type,string id){}
+        static int TraiggerMovieAddSubtitle(string location)=>0;
+        static void TraiggerMovieSendAudio(int enabled){}
+#endif
         // Enviar el sonido de la película al Mac (micrófono «Traigger») en vez de sonar aquí. Si cambia en plena
         // película, se reabre en el mismo punto (VLC necesita un reproductor nuevo para ello).
         bool audioToMac;Item currentItem;
@@ -69,6 +89,7 @@ namespace Traigger {
 
         // Subtítulos generados con Apple (TraiggerSubtitles.swift): la escucha va 12 s por delante de la imagen para que
         // cada frase esté transcrita (y traducida) antes de decirse. Al activarlos o al saltar tardan esos 12 s.
+#if UNITY_EDITOR_OSX || UNITY_STANDALONE_OSX || ((UNITY_IOS || UNITY_VISIONOS) && !UNITY_EDITOR)
         [DllImport(Lib)]static extern int TraiggerListenStart(double from);
         [DllImport(Lib)]static extern void TraiggerListenStop();
         [DllImport(Lib)]static extern double TraiggerListenTime();
@@ -77,6 +98,17 @@ namespace Traigger {
         [DllImport(Lib)]static extern void TraiggerSubtitlesClear();
         [DllImport(Lib)]static extern IntPtr TraiggerSubtitlesText(double time);
         [DllImport(Lib)]static extern IntPtr TraiggerSubtitlesStatus();
+#else
+        // Sin el reproductor de Apple devolvemos valores vacíos para que el avatar funcione por separado.
+        static int TraiggerListenStart(double from)=>0;
+        static void TraiggerListenStop(){}
+        static double TraiggerListenTime()=>0;
+        static void TraiggerListenPause(int paused){}
+        static void TraiggerSubtitlesConfigure(string language,string translate){}
+        static void TraiggerSubtitlesClear(){}
+        static IntPtr TraiggerSubtitlesText(double time)=>IntPtr.Zero;
+        static IntPtr TraiggerSubtitlesStatus()=>IntPtr.Zero;
+#endif
         public const float ListenLead=12;
         public bool generatedSubtitles;
         public string subtitleLanguage="",translateTo="";   // "" = idioma de la pista de audio / sin traducir

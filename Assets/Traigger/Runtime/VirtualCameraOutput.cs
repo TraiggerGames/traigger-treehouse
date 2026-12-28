@@ -12,11 +12,19 @@ namespace Traigger {
         public bool active;
         public int width=1920,height=1080,fps=60;
         public string status {get;private set;}="Apagada";
+        // Mac: solo se dibuja y envía mientras FaceTime, Photo Booth, Zoom… tienen abierta la cámara «Traigger».
+        public bool automatic=true;
+        // -1 sin instalar, 0 nadie la usa, 1 en uso, 2 instalada sin aviso de uso (versión anterior: siempre).
+        public int cameraState {get;private set;}=2;
+        public bool Installed=>cameraState>=0;
 #if UNITY_STANDALONE_OSX || UNITY_EDITOR_OSX
         [DllImport("TraiggerVirtualCam")] static extern int TraiggerVCamStart();
         [DllImport("TraiggerVirtualCam")] static extern void TraiggerVCamStop();
         [DllImport("TraiggerVirtualCam")] static extern int TraiggerVCamSend(IntPtr pixels,int width,int height);
+        [DllImport("TraiggerVirtualCam")] static extern int TraiggerVCamInUse();
+        [DllImport("TraiggerVirtualCam")] static extern int TraiggerVCamInstall();
         public static bool Supported=>true;
+        public static bool CanDetectUse=>true;
         static string NativeStatus()=>null;
 #elif UNITY_IOS && !UNITY_EDITOR
         [DllImport("__Internal")] static extern int TraiggerVCamStart();
@@ -25,19 +33,45 @@ namespace Traigger {
         [DllImport("__Internal")] static extern string TraiggerVCamStatus();
         public static bool Supported=>true;
         static string NativeStatus()=>TraiggerVCamStatus();
+        static int TraiggerVCamInUse()=>2;static int TraiggerVCamInstall()=>0;
+        public static bool CanDetectUse=>false;
 #else
+        static int TraiggerVCamInUse()=>2;static int TraiggerVCamInstall()=>0;
+        public static bool CanDetectUse=>false;
         static int TraiggerVCamStart()=>0;static void TraiggerVCamStop(){}static int TraiggerVCamSend(IntPtr p,int w,int h)=>0;
         public static bool Supported=>false;
         static string NativeStatus()=>null;
 #endif
         RenderTexture target;byte[] pixels;bool connected;int pending;float next,retryAt;int sent;float countFrom;
+        float pollAt,lastUse;
+        // Pregunta a la cámara si alguna app la está mostrando (una vez por segundo; es una consulta local barata).
+        void Poll(){
+            if(Time.unscaledTime<pollAt)return;pollAt=Time.unscaledTime+1;
+            try{cameraState=TraiggerVCamInUse();}catch(Exception){cameraState=2;} // plugin anterior: como antes, siempre
+            if(cameraState!=0)lastUse=Time.unscaledTime;
+        }
+        public string Install(){
+            int r;try{r=TraiggerVCamInstall();}catch(Exception){r=0;}
+            status=r==1?"Instalando la cámara «Traigger»… si macOS lo pide, permítela en Ajustes del Sistema → General → Inicio de sesión y extensiones."
+                :r==0?"No se encuentra Traigger Camera: compílala (MacCamera) o cópiala a /Aplicaciones":"No se pudo copiar Traigger Camera a /Aplicaciones";
+            pollAt=Time.unscaledTime+3;return status;
+        }
         void LateUpdate(){
             if(!active||!source){if(connected)Disconnect();return;}
+            if(CanDetectUse){
+                Poll();
+                if(cameraState<0){if(connected)Disconnect();status="La cámara «Traigger» no está instalada: pulsa «Instalar cámara»";return;}
+                // Se deja un margen al cerrar la llamada por si la app reabre la cámara (cambio de resolución, Photo Booth…).
+                if(automatic&&cameraState==0&&Time.unscaledTime-lastUse>3){
+                    if(connected)Disconnect();
+                    status="Lista · se activa sola al elegir «Traigger» en FaceTime, Photo Booth, Zoom…";return;
+                }
+            }
             if(Time.unscaledTime<next)return;next=Mathf.Max(next+1f/fps,Time.unscaledTime-.5f/fps);
             if(!connected){
                 if(Time.unscaledTime<retryAt)return;
                 int result;try{result=TraiggerVCamStart();}catch(Exception e){status="Falta el plugin: "+e.Message;active=false;return;}
-                if(result!=1){status=result==0?"La cámara «Traigger» no está instalada: abre Traigger Camera y pulsa Instalar":"No se pudo abrir la cámara «Traigger»";retryAt=Time.unscaledTime+3;return;}
+                if(result!=1){status=result==0?"La cámara «Traigger» no está instalada: pulsa «Instalar cámara»":"No se pudo abrir la cámara «Traigger»";retryAt=Time.unscaledTime+3;return;}
                 connected=true;status="Enviando a la cámara «Traigger»";countFrom=Time.unscaledTime;sent=0;
             }
             if(!target){target=new RenderTexture(width,height,24,RenderTextureFormat.ARGB32){name="Traigger Virtual Camera"};target.Create();}

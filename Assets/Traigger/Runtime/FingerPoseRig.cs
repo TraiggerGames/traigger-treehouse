@@ -12,9 +12,8 @@ namespace Traigger {
   public void Evaluate(float dt){
    if(!input)input=FindAnyObjectByType<VisionMotionInput>();
    bool live=input&&Time.unscaledTime-(leftHuman?input.lastLeftHand:input.lastRightHand)<.3f;
-   var curls=input?(leftHuman?input.leftCurls:input.rightCurls):null;
    for(int finger=0;finger<4;finger++){
-    float target=!experimentalDeformation?0:manual?controls[finger]:live?(finger<3?curls[finger]:(curls[3]+curls[4])*.5f):0f;
+    float target=!experimentalDeformation?0:manual?controls[finger]:live?input.Finger(leftHuman,finger):0f;
     if(float.IsNaN(target)||float.IsInfinity(target))target=0;
     current[finger]=Mathf.Lerp(current[finger],Mathf.Clamp01(target),1-Mathf.Exp(-response*Mathf.Clamp(dt,0,.25f)));
     float direction=(finger==0?-1:1)*(leftHuman?1:-1);

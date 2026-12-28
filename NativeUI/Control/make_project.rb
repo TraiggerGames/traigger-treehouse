@@ -12,6 +12,9 @@ project = Xcodeproj::Project.new(path)
 app = project.new_target(:application, 'Traigger Control', :osx, '13.0')
 group = project.main_group.new_group('Control', '.')
 app.source_build_phase.add_file_reference(group.new_file('TraiggerControlApp.swift'))
+app.source_build_phase.add_file_reference(group.new_file('MacPose.mm'))
+# Mismo icono que la app de Unity con un distintivo de controles (Tools/TreehouseIcon/Badges.py).
+app.resources_build_phase.add_file_reference(group.new_file('../../Tools/TreehouseIcon/TraiggerControl.icns')) if File.exist?(File.expand_path('../../Tools/TreehouseIcon/TraiggerControl.icns', __dir__)) # el icono es arte de Traigger: no va en el repositorio
 ui = project.main_group.new_group('UI', '../../Assets/Traigger/Plugins/Apple/UI')
 Dir[File.join(__dir__, '../../Assets/Traigger/Plugins/Apple/UI/*.swift')].sort.each { |f| app.source_build_phase.add_file_reference(ui.new_file(File.basename(f))) }
 app.build_configurations.each do |config|

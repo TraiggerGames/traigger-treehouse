@@ -4,8 +4,8 @@ namespace Traigger.Editor {
   [MenuItem("Traigger/Pruebas/Comprobar dedos y datos de manos")]
   public static void Check(){
    if(EditorApplication.isPlaying)throw new Exception("Sal de Play para generar las pruebas de manos");
-   Directory.CreateDirectory("Validation/Hands");var hands=UnityEngine.Object.FindObjectsByType<FingerPoseRig>(FindObjectsSortMode.None);if(hands.Length!=2)throw new Exception("Prepara las dos manos");
-   var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsSortMode.None),c=>c.name=="Avatar Camera");var oldPosition=camera.transform.position;float oldSize=camera.orthographicSize;var report=new System.Text.StringBuilder();
+   Directory.CreateDirectory("Validation/Hands");var hands=UnityEngine.Object.FindObjectsByType<FingerPoseRig>();if(hands.Length!=2)throw new Exception("Prepara las dos manos");
+   var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(),c=>c.name=="Avatar Camera");var oldPosition=camera.transform.position;float oldSize=camera.orthographicSize;var report=new System.Text.StringBuilder();
    try{foreach(var hand in hands){
     var renderer=hand.GetComponent<SkinnedMeshRenderer>();var mesh=renderer.sharedMesh;
     if(hand.joints.Length!=12||mesh.vertexCount!=22265)throw new Exception("Topología inesperada");

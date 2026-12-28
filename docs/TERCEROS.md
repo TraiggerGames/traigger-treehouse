@@ -20,7 +20,7 @@ y lo coloca donde lo espera el proyecto. Las descargas quedan en `ThirdParty/` y
 | **VLCKit / libVLC** (VideoLAN) | 4.0.0a19 | LGPL 2.1 o posterior | Sí, para el reproductor de vídeo | `Assets/Traigger/Plugins/iOS/VLCKit.framework`, `Assets/Traigger/Plugins/visionOS/VLCKit.framework`, `ThirdParty/VLCKit/macos/VLCKit.framework` |
 | **MediaPipe Tasks Vision** (Google AI Edge) | 1.1.1 | Apache 2.0 | No: solo el modo HDMI híbrido en iPhone/iPad | `ThirdParty/MediaPipe-1.1.1/` (se copia al proyecto de Xcode al compilar) |
 | Modelo `face_landmarker.task` (MediaPipe) | float16 v1 | Apache 2.0 | Incluido en el repositorio | `Assets/StreamingAssets/face_landmarker.task` |
-| **Unity 6** | 6000.5.1f1 | Términos de Unity | Sí | Tu instalación (necesitas tu propia licencia de Unity) |
+| **Unity 6** | 6000.7.1f1 | Términos de Unity | Sí | Tu instalación (necesitas tu propia licencia de Unity) |
 | Frameworks de Apple | — | Términos de Apple | Sí | Del sistema: ARKit, AVFoundation, VideoToolbox, Speech, SoundAnalysis, Translation, FoundationModels, CoreMediaIO, Network |
 
 ## VLCKit (reproductor de vídeo)

@@ -34,7 +34,13 @@ import SystemExtensions
             Divider()
             Button("Salir") { NSApplication.shared.terminate(nil) }
         } label: {
-            Image(systemName: "video.fill").onAppear { cable.start(); mixer.start(); HDMIStation.shared.refresh(); FaceForwarder.shared.start() }
+            Image(systemName: "video.fill").onAppear {
+                // Traigger (app de Unity) puede pedir la instalación: al abrirla con --install o, si ya estaba abierta, con un aviso.
+                if CommandLine.arguments.contains("--install") { installer.run(activate: true) }
+                DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.traigger.camera.install"), object: nil, queue: .main) { _ in
+                    Task { @MainActor in installer.run(activate: true) }
+                }
+                cable.start(); mixer.start(); HDMIStation.shared.refresh(); FaceForwarder.shared.start() }
         }
     }
 }

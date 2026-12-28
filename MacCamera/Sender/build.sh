@@ -10,7 +10,7 @@ OUT=../../Assets/Traigger/Plugins/macOS
 mkdir -p "$OUT" build
 for ARCH in arm64 x86_64; do
   xcrun swiftc -O -emit-library -module-name TraiggerVirtualCam -target $ARCH-apple-macos13.0 \
-    -framework CoreMediaIO -framework CoreMedia -framework CoreVideo -o build/libTraiggerVirtualCam-$ARCH.dylib TraiggerVirtualCam.swift
+    -framework AppKit -framework CoreMediaIO -framework CoreMedia -framework CoreVideo -o build/libTraiggerVirtualCam-$ARCH.dylib TraiggerVirtualCam.swift
 done
 lipo -create build/libTraiggerVirtualCam-arm64.dylib build/libTraiggerVirtualCam-x86_64.dylib -output "$OUT/TraiggerVirtualCam.dylib"
 codesign --force --sign "$IDENTITY" "$OUT/TraiggerVirtualCam.dylib"

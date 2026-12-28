@@ -17,7 +17,7 @@ struct TraiggerPanel: View {
     private let compact = false
     #endif
     // Vídeo, capturadora y navegador están juntos en «Fuentes», cada uno con su propia pantalla.
-    private let sections: [(String, String)] = [("Inicio", "face.smiling"), ("Fuentes", "square.stack.3d.up"), ("Ajustar", "slider.horizontal.3"), ("Seguimiento", "camera.viewfinder"), ("Voz", "waveform"), ("Directo", "dot.radiowaves.left.and.right"), ("Ajustes", "gearshape")]
+    private let sections: [(String, String)] = [("Inicio", "face.smiling"), ("Fuentes", "square.stack.3d.up"), ("Ajustar", "slider.horizontal.3"), ("Seguimiento", "camera.viewfinder"), ("Voz", "waveform"), ("Directo", "dot.radiowaves.left.and.right"), ("Ajustes", "gearshape"), ("Sala", "person.3")]
 
     var body: some View {
         Group {
@@ -61,6 +61,7 @@ struct TraiggerPanel: View {
         case 4: VoiceTab(store: store)
         case 5: ScenesTab(store: store)
         case 6: SettingsTab(store: store)
+        case 7: RoomTab(store: store)
         default: HomeTab(store: store)
         }
     }
@@ -111,7 +112,10 @@ private struct HomeTab: View {
     var body: some View {
         let st = store.state
         Page {
+            // Comprueba qué versión ha cargado Unity, incluso sin encender la cámara.
+            Text(st.faceBuild ?? "Esperando la versión del motor facial…").font(.caption)
             CharactersSection(store: store)
+            Button("Probar cara durante 12 s") { store.send("face.demo") }
             Section(title: "Expresión") {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], spacing: 8) {
                     ForEach(Array((st.expressions ?? []).enumerated()), id: \.offset) { index, name in
@@ -121,6 +125,10 @@ private struct HomeTab: View {
                         }
                         .buttonStyle(.bordered).tint(index == st.expression ? .accentColor : .secondary)
                     }
+                }
+                HStack {
+                    Button { store.send("control", s: "do:pose.wave") } label: { Label("Saludar", systemImage: "hand.wave") }.buttonStyle(.bordered)
+                    Button { store.send("control", s: "do:pose.hug") } label: { Label("Abrazo", systemImage: "heart.fill") }.buttonStyle(.bordered).tint(.pink)
                 }
                 if let emotion = st.emotion, !emotion.isEmpty { Label("Por la voz: \(emotion)", systemImage: "waveform").font(.callout).foregroundStyle(.secondary) }
             }
@@ -345,11 +353,30 @@ struct WebTab: View {
 
 private struct ControlsTab: View {
     @ObservedObject var store: TraiggerStore
-    @State private var open: Set<String> = ["Encuadre", "Fondo"]
+    @State private var motionHost = ""
+    @State private var open: Set<String> = ["Pose"]
     var body: some View {
         let controls = store.state.controls ?? []
-        let groups = controls.reduce(into: [String]()) { if !$0.contains($1.group) { $0.append($1.group) } }
+        let groups = controls.reduce(into: [String]()) { if !$0.contains($1.group) { $0.insert($1.group, at: $1.group == "Pose" ? 0 : $0.count) } }
         Page {
+            KeyboardMouseSection(store: store)
+            DisclosureGroup("Movimiento compartido") {
+                VStack(alignment: .leading, spacing: 10) {
+                    #if os(macOS)
+                    Toggle("Cámara del Mac", isOn: Binding(get: { store.webcam }, set: { store.setWebcam($0) }))
+                    Text(store.cameraMessage).font(.caption)
+                    #endif
+                    Text(store.state.motionInfo ?? "Local").font(.caption)
+                    TextField("IPv4 del otro dispositivo", text: $motionHost).textFieldStyle(.roundedBorder)
+                    Text("Usa una red de confianza. Se envían expresiones y articulaciones sin cifrar, sin vídeo ni audio.").font(.caption)
+                    HStack {
+                        Button("Enviar") { store.send("motion.send", s: motionHost) }
+                        Button("Recibir") { store.send("motion.receive", s: motionHost) }
+                    }
+                    Button("Enviar expresiones por OSC") { store.send("motion.osc", s: motionHost) }
+                    Button("Detener conexión") { store.send("motion.local") }
+                }.buttonStyle(.bordered)
+            }
             ForEach(groups, id: \.self) { group in
                 let items = controls.filter { $0.group == group }
                 VStack(alignment: .leading, spacing: 10) {
@@ -394,10 +421,85 @@ private struct ControlRow: View {
 // MARK: - Seguimiento, Voz, Ajustes
 
 private struct TrackingTab: View {
+    @State private var horizontal = 0.0
+    @State private var vertical = 0.0
+    #if os(visionOS)
+    @AppStorage("traigger.wrists") private var wrists = 0
+    #else
+    private let wrists = 1
+    #endif
+    private func source(_ label: String, _ key: String, _ index: Int?, _ options: [String]) -> some View {
+        Picker(label, selection: Binding(get: { index ?? 0 }, set: { store.send(key, i: $0) })) {
+            ForEach(options.indices, id: \.self) { i in Text(options[i]).tag(i) }
+        }.pickerStyle(.menu)
+    }
+    private func aim() {
+        store.send("gaze.manual", i: Int((vertical*100).rounded()), f: horizontal)
+    }
     @ObservedObject var store: TraiggerStore
     var body: some View {
         let st = store.state
         Page {
+            Section(title: "Fuentes de movimiento") {
+                #if os(iOS)
+                Button("Usar ARKit para cara y Vision para brazos") {
+                    store.send("front.native")
+                }
+                Text("Con HDMI, desactiva el modo híbrido y la prueba multicámara para liberar la cámara frontal.").font(.caption)
+                #endif
+                #if os(visionOS)
+                source("Cara", "faceInput", st.faceInput, ["Automática","Solo local (sin cámara facial)","Red · iPhone","Manual"])
+                #elseif os(macOS)
+                source("Cara", "faceInput", st.faceInput, ["Automática (cámara del Mac; iPhone de reserva)","Solo la cámara del Mac","Solo iPhone/iPad por red","Manual"])
+                #else
+                source("Cara", "faceInput", st.faceInput, ["Automática","Cámara local","Red","Manual"])
+                #endif
+                #if os(macOS)
+                source("Brazos", "armInput", st.armInput, ["Automáticos (cámara del Mac; iPhone de reserva)","Solo la cámara del Mac","Solo iPhone/iPad por red","Manual"])
+                Text("Con la cámara del Mac basta: el iPhone o iPad solo hace falta si el Mac no tiene cámara (o quieres usarlo como cámara externa).").font(.caption)
+                #else
+                source("Brazos", "armInput", st.armInput, ["Automáticos","Sensores locales","Red","Manual"])
+                #endif
+                source("Mirada", "gazeInput", st.gazeInput, ["Automática","Giro de cabeza","Manual","Red · iPhone"] + (st.visionAvailable == true ? ["Joystick derecho"] : []))
+                if st.gazeInput == 2 {
+                    HStack { Text("Horizontal"); Slider(value: $horizontal, in: -1...1) }
+                    HStack { Text("Vertical"); Slider(value: $vertical, in: -1...1) }
+                    Button("Centrar mirada") { horizontal = 0; vertical = 0; aim() }
+                }
+                Text(st.motionInfo ?? "").font(.caption)
+                Text("Para recibir desde otro equipo, abre Ajustar → Movimiento compartido.").font(.caption)
+            }.onChange(of: horizontal) { _ in aim() }.onChange(of: vertical) { _ in aim() }
+            #if os(iOS)
+            Section(title: "Cara y boca · ARKit") {
+                Button { store.send("face.calibrate") } label: { Label("Calibrar cara completa (K)", systemImage: "scope") }.buttonStyle(.borderedProminent)
+                if let center = st.faceCenter, !center.isEmpty { StatusRow(icon: "scope", title: "Cara de otro aparato", value: center) }
+                Text("Mira a donde vas a mirar en la llamada (por ejemplo, la pantalla del Mac), ojos abiertos y labios juntos, dos segundos. Ese punto pasa a ser el frente del personaje. Repítelo si mueves el aparato; dura esta sesión.").font(.caption)
+                Button("Restablecer calibración facial") { store.send("face.clear") }
+                source("Verificación", "mouth.mode", st.mouthMode, ["Natural", "Cámara y voz estrictas", "Solo cámara", "TrueDepth directo"])
+                Text(st.mouthMode == 3 ? "La boca sigue la última muestra de la cámara, sin esperar al micrófono ni reconstruir sílabas." :
+                     st.mouthMode == 1 ? "Exige labios separados y voz. La lengua funciona en silencio." :
+                     st.mouthMode == 2 ? "La apertura depende de los labios y la mandíbula." :
+                     "El audio refuerza la risa cuando sonríes y separas los labios. También puedes abrir la boca en silencio.").font(.caption)
+                Button("Calibrar boca en reposo") { store.send("mouth.calibrate") }
+                Text("Mira a cámara con los labios juntos y relajados durante dos segundos.").font(.caption)
+                StatusRow(icon: "mouth", title: "Detección", value: st.mouthStatus)
+                StatusRow(icon: "mic", title: "Micrófono", value: st.mouth)
+            }
+            #elseif os(macOS)
+            Section(title: "Posición de la cara") {
+                Button { store.send("face.calibrate") } label: { Label("Calibrar posición de la cara (K)", systemImage: "scope") }.buttonStyle(.borderedProminent)
+                if let center = st.faceCenter, !center.isEmpty { StatusRow(icon: "scope", title: "iPhone o iPad", value: center) }
+                Text("Mira a la pantalla y quédate quieto dos segundos: ese punto pasa a ser el frente del personaje. Vale para la cámara del Mac y para el Face ID del iPhone o iPad. Repítelo si mueves el aparato; dura hasta que cierres Traigger.").font(.caption)
+                Button("Quitar calibración") { store.send("face.clear") }
+            }
+            #else
+            Section(title: "Posición de la cara") {
+                Button { store.send("key", s: "k") } label: { Label("Calibrar posición de la cara (K)", systemImage: "scope") }.buttonStyle(.borderedProminent)
+                if let center = st.faceCenter, !center.isEmpty { StatusRow(icon: "scope", title: "iPhone o iPad", value: center) }
+                Text("Mira al frente y quédate quieto dos segundos: ese punto pasa a ser el frente del personaje. Recentra la cabeza de las Vision Pro y, si llega la cara del iPhone o iPad, también la calibra.").font(.caption)
+                Button("Quitar calibración de la cara") { store.send("face.clear") }
+            }
+            #endif
             if let cameras = st.cameras, !cameras.isEmpty {
                 Section(title: "Cámara") {
                     ForEach(cameras, id: \.self) { camera in
@@ -418,9 +520,60 @@ private struct TrackingTab: View {
             if st.visionAvailable == true {
                 Section(title: "Vision Pro") {
                     Toggle("Sensores de cabeza y manos (oculta otras apps)", isOn: binding(st.visionImmersive) { store.send("sensors", b: $0) })
-                    Button("Recentrar cabeza") { store.send("recenter") }
+                    #if os(visionOS)
+                    if #available(visionOS 26.0, *) {
+                        Picker("Muñecas", selection: $wrists) {
+                            Text("Mandos con respaldo de manos").tag(0)
+                            Text("Solo manos").tag(1)
+                            Text("Solo mandos espaciales").tag(2)
+                        }.pickerStyle(.menu)
+                        Text("Conecta los mandos antes de activar los sensores. Reinicia los sensores si cambias la fuente.").font(.caption)
+                    }
+                    #endif
+                    if st.visionImmersive == true {
+                        #if os(visionOS)
+                        if #available(visionOS 26.0, *), wrists != 1 {
+                            Text("Mandos espaciales · PS VR2 Sense").font(.headline)
+                            Text(st.controllerReport ?? "Esperando mandos").font(.caption.monospacedDigit())
+                            Text("Recentra mirando al frente. Tras pulsar, tienes 3 s para colocar los mandos al ancho de los hombros, antebrazos hacia delante y pulgares arriba. Mantén la postura un segundo.").font(.caption)
+                            Button("Calibrar ambos mandos") { store.send("controllers.calibrate", i: 3) }
+                            HStack {
+                                Button("Izquierdo") { store.send("controllers.calibrate", i: 1) }
+                                Button("Derecho") { store.send("controllers.calibrate", i: 2) }
+                            }
+                            Text("Joystick izquierdo · caminar. Pulsa para centrar. Derecho · mirada, pulsa para saludar. Botones A y B del mando derecho · saludo y cola.").font(.caption)
+                            Button("Centrar a Traigger") { store.send("walk.center") }
+                            Button("Restablecer mandos") { store.send("controllers.calibrate", i: 0) }
+                            Text("Ajuste de esta sesión. Para captar dedos elige mandos con respaldo de manos.").font(.caption)
+                        }
+                        #endif
+                        if wrists != 2 {
+                            Button("Calibrar brazos y dedos") { store.send("hands.calibrate") }
+                            Text("Deja los mandos aparte. Tienes 3 s. Mira al frente, brazos hacia delante al ancho de los hombros, palmas abajo y dedos abiertos.").font(.caption)
+                        }
+                        if wrists != 2 {
+                            Text("Flexión (%) · Pulgar, índice, medio y anular + meñique").font(.caption)
+                            Text(st.handReport ?? "").font(.caption.monospacedDigit())
+                        }
+                        Text("Piernas · Estimación por altura").font(.headline)
+                        Text("Mantén tu postura de reposo durante 3 s. Al bajar el visor se flexionan ambas rodillas a la vez.").font(.caption)
+                        HStack {
+                            Button("Calibrar piernas") { store.send("legs.calibrate") }
+                            Button("Desactivar") { store.send("legs.stop") }
+                        }
+                        Text(st.legReport ?? "").font(.caption)
+                    }
+                    Button("Recentrar cabeza y cuerpo") { store.send("recenter") }
                     StatusRow(icon: "visionpro", title: "Estado", value: st.visionSensors)
                 }
+            }
+            Section(title: "Pruebas de Traigger 3D") {
+                Button("Cara · 8 gestos en 12 s") { store.send("face.demo") }
+                if st.visionAvailable == true {
+                    Button("Probar dedos sin sensor") { store.send("digits.test") }
+                }
+                Button("Piernas · dos flexiones") { store.send("legs.test") }
+                Button("Cola · mover de lado a lado") { store.send("tail.test") }
             }
             Section(title: "Estado") {
                 StatusRow(icon: "faceid", title: "Cara", value: st.face)
@@ -498,6 +651,16 @@ private struct SettingsTab: View {
             if st.virtualCameraAvailable == true {
                 Section(title: "Cámara virtual (FaceTime, Zoom, Meet…)") {
                     Toggle(st.platform == "IPhonePlayer" ? "Enviar al Mac como cámara «Traigger»" : "Enviar a la cámara «Traigger»", isOn: binding(st.virtualCamera) { store.send("virtualCamera", b: $0) })
+                    if st.virtualCameraDetects == true {
+                        Toggle("Solo cuando una app la usa (FaceTime, Photo Booth, Zoom…)", isOn: binding(st.virtualCameraAuto) { store.send("virtualCamera.auto", b: $0) })
+                    }
+                    // El botón no depende de que se pueda detectar el uso: basta con que la cámara no esté instalada.
+                    if st.virtualCameraInstalled == false || (st.platform == "OSXPlayer" && st.virtualCameraInstalled != true) {
+                        Button { store.send("virtualCamera.install") } label: { Label("Instalar cámara «Traigger»", systemImage: "video.badge.plus") }
+                        Text("macOS pedirá permitirla una vez en Ajustes del Sistema → General → Inicio de sesión y extensiones.").font(.caption).foregroundStyle(.secondary)
+                    } else if st.virtualCameraDetects == true {
+                        Text("Elige «Traigger» como cámara en FaceTime o Photo Booth y aparecerá el personaje; al cerrarla, Traigger deja de dibujarla.").font(.caption).foregroundStyle(.secondary)
+                    }
                     StatusRow(icon: "video", title: "Estado", value: st.virtualCameraStatus)
                 }
             }
@@ -1035,6 +1198,8 @@ private struct ForceFaceIDToggle: View {
     @AppStorage("traigger.hdmi.mbps") private var mbps = 15.0
     @AppStorage("traigger.hdmi.path") private var path = "router"
     @AppStorage("traigger.hdmi.face") private var faceWhileSending = false
+    @AppStorage("traigger.hybrid.tongue") private var estimateTongue = true
+    @AppStorage("traigger.hybrid.tongueGain") private var tongueGain = 1.0
     @AppStorage("traigger.hybrid.mouthGain") private var mouthGain = 1.6
     @AppStorage("traigger.hybrid.mouthCenter") private var mouthCenter = 0
     @AppStorage("traigger.hybrid.analysisFPS") private var analysisFPS = 30.0
@@ -1051,6 +1216,11 @@ private struct ForceFaceIDToggle: View {
                 .font(.caption).foregroundStyle(.secondary)
             if hybrid {
                 HStack { Text("Sensibilidad de boca"); Slider(value: $mouthGain, in: 0.5...3) }
+                Toggle("Estimar lengua con MediaPipe", isOn: $estimateTongue)
+                if estimateTongue {
+                    HStack { Text("Sensibilidad de lengua"); Slider(value: $tongueGain, in: 0.5...2) }
+                    Text("Saca la lengua por debajo del labio inferior con buena luz frontal. Baja la sensibilidad si se activa al hablar.").font(.caption).foregroundStyle(.secondary)
+                }
                 Button("Calibrar boca cerrada · relaja los labios y pulsa") { mouthCenter += 1 }
                 Picker("Respuesta facial", selection: $analysisFPS) {
                     Text("Suave al hablar · hasta 30 Hz").tag(30.0)
@@ -1107,3 +1277,85 @@ private struct FaceRelaySection: View {
     }
 }
 #endif
+
+// MARK: - Teclado y ratón
+// Lista de atajos y una zona que, con el foco, reenvía teclas y puntero a Unity. Hace falta en Traigger Control
+// y en Vision Pro (Unity no recibe el teclado ahí); en el Mac y el iPad la vista de Unity también los lee directamente.
+struct KeyboardMouseSection: View {
+    @ObservedObject var store: TraiggerStore
+    @FocusState private var focused: Bool
+    static let shortcuts: [(String, String)] = [
+        ("1 – 8", "Expresiones: neutral, sorpresa, enfado, pícaro, carrillos, tristeza, alegría, lengua"),
+        ("0", "Volver a seguir mi cara"),
+        ("Espacio", "Abrir / cerrar la boca"), ("B", "Cerrar / abrir los ojos"),
+        ("← →  ↑ ↓", "Girar y asentir la cabeza"), ("Z / C", "Inclinar la cabeza"),
+        ("Q / E", "Subir / bajar brazo izquierdo / derecho"), ("W", "Saludar"), ("A", "Dar un abrazo"),
+        ("M", "Mirar con el ratón (o mantener el botón derecho)"),
+        ("F", "Encuadre cara / cuerpo"), ("T", "Seguimiento sí / no"), ("R", "Pose neutra y recentrar"),
+        ("K", "Calibrar la posición de la cara: mira a la pantalla dos segundos"),
+        ("O", "Mac: ventana transparente sobre el escritorio (⌥ para arrastrarla)"),
+    ]
+    // Gestos de mano (StudioController.HandGestures.cs): lanzan la misma acción que su tecla.
+    static let gestures: [(String, String)] = [
+        ("❤️ (5)", "Corazón con las dos manos → carrillos"), ("👍 (7)", "Pulgar arriba → alegría"),
+        ("👎 (6)", "Pulgar abajo → tristeza"), ("✌️ (4)", "Paz → pícaro"), ("🙌 (2)", "Las dos palmas → sorpresa"),
+        ("✊ (3)", "Puño → enfado"), ("🤘 (8)", "Cuernos → lengua"), ("✋ (W)", "Palma abierta → saludar"),
+    ]
+    var body: some View {
+        DisclosureGroup("Teclado y ratón") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Se suman al seguimiento: las flechas y el ratón giran la cabeza sobre lo que capte la cámara.").font(.caption)
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Self.shortcuts, id: \.0) { key, action in
+                        HStack(alignment: .firstTextBaseline, spacing: 12) { Text(key).font(.callout.monospaced().bold()).frame(width: 90, alignment: .leading); Text(action).font(.callout) }
+                    }
+                }
+                Text("Gestos con las manos (cámara de la cara; mantenlos medio segundo)").font(.headline).padding(.top, 4)
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Self.gestures, id: \.0) { key, action in
+                        HStack(alignment: .firstTextBaseline, spacing: 12) { Text(key).font(.callout.bold()).frame(width: 90, alignment: .leading); Text(action).font(.callout) }
+                    }
+                }
+                zone
+            }
+        }
+    }
+    @ViewBuilder private var zone: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let base = Text(focused ? "Activo: pulsa atajos y mueve el puntero aquí" : "Toca o haz clic aquí para usar teclado y ratón")
+            .font(.callout).frame(maxWidth: .infinity, minHeight: 110)
+            .background(focused ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12), in: shape)
+            .overlay(shape.stroke(focused ? Color.accentColor : .clear, lineWidth: 2))
+            .contentShape(shape)
+        GeometryReader { geo in
+            Group {
+                if #available(iOS 17.0, macOS 14.0, visionOS 1.0, *) {
+                    base.focusable().focused($focused)
+                        .onKeyPress(phases: .down) { press in
+                            guard let name = Self.name(press) else { return .ignored }
+                            store.send("key", s: name); return .handled
+                        }
+                        .onContinuousHover { phase in
+                            guard focused, case .active(let p) = phase, geo.size.width > 0, geo.size.height > 0 else { return }
+                            let x = p.x / geo.size.width * 2 - 1, y = 1 - p.y / geo.size.height * 2
+                            store.send("pointer", i: Int((y * 100).rounded()), f: x)
+                        }
+                } else { base }
+            }
+            .onTapGesture { focused = true }
+        }.frame(height: 110)
+    }
+    @available(iOS 17.0, macOS 14.0, visionOS 1.0, *)
+    private static func name(_ press: KeyPress) -> String? {
+        switch press.key {
+        case .space: return "space"
+        case .leftArrow: return "left"
+        case .rightArrow: return "right"
+        case .upArrow: return "up"
+        case .downArrow: return "down"
+        default:
+            let c = press.characters.lowercased()
+            return c.count == 1 && "012345678bqewmftrzcoka".contains(c) ? c : nil
+        }
+    }
+}

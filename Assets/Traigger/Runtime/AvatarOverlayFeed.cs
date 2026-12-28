@@ -8,8 +8,12 @@ namespace Traigger {
     // de la pantalla (a media resolución) y se la pasa a la capa nativa que va por encima del navegador. Así el
     // navegador recibe sus toques con normalidad y Traigger se ve delante.
     public class AvatarOverlayFeed : MonoBehaviour {
+#if UNITY_VISIONOS && !UNITY_EDITOR
+        [DllImport("__Internal")] static extern void TraiggerKeepStage(int on);
+        StudioController stage;
+#endif
         public Camera source;
-        public bool active;
+        public bool active,freeVolume;
 #if (UNITY_IOS || UNITY_VISIONOS) && !UNITY_EDITOR
         [DllImport("__Internal")] static extern void TraiggerAvatarOverlayFrame(IntPtr pixels,int width,int height);
 #else
@@ -44,18 +48,38 @@ namespace Traigger {
         void LateUpdate(){
             if(active!=wasActive){wasActive=active;Debug.Log("Traigger: imagen de Traigger para la capa nativa "+(active?"activada":"desactivada")+(SystemInfo.supportsAsyncGPUReadback?"":" (sin lectura asíncrona)"));}
             if(!active||!source)return;
-            // A 60 fps y a tres cuartos de la resolución de la pantalla: es la única copia de Traigger que se ve.
-            if(Time.unscaledTime<next)return;next=Mathf.Max(next+1f/60,Time.unscaledTime-.5f/60);
-            float scale=Mathf.Min(.75f,2048f/Mathf.Max(1,Screen.width));
+#if UNITY_VISIONOS && !UNITY_EDITOR
+            // Al caminar, mantener fijo el escenario para que el recorte no siga al personaje.
+            if(!stage)stage=GetComponent<StudioController>();
+            TraiggerKeepStage(stage&&stage.walkPosition.sqrMagnitude>.0001f?1:0);
+#endif
+            // El volumen puede ocupar todo el campo visual aunque la ventana esté reducida.
+            // Dibujar de nuevo en alta resolución antes del recorte de la silueta.
+            if(Time.unscaledTime<next||pending>=2||Screen.width<1||Screen.height<1)return;
+            bool hd=freeVolume;
+            float fps=hd?45f:60f;
+            next=Mathf.Max(next+1f/fps,Time.unscaledTime-.5f/fps);
+            float scale=Mathf.Min(.75f,2048f/Screen.width);
+            if(hd){
+                // Conservar la proporción. Acotar las copias de color a unos 20 MB por fotograma.
+                float budget=Mathf.Sqrt(5000000f/Screen.width/Screen.height);
+                scale=Mathf.Min(Mathf.Max(scale,2048f/Screen.height),Mathf.Min(budget,3072f/Screen.width));
+            }
             int width=Mathf.Max(64,Mathf.RoundToInt(Screen.width*scale)),height=Mathf.Max(64,Mathf.RoundToInt(Screen.height*scale));
-            if(!target||target.width!=width||target.height!=height){if(target)target.Release();target=new RenderTexture(width,height,24,RenderTextureFormat.ARGB32){name="Traigger Overlay"};target.Create();}
+            if(!target||target.width!=width||target.height!=height){
+                if(pending>0)return;
+                if(target){target.Release();Destroy(target);}
+                target=new RenderTexture(width,height,24,RenderTextureFormat.ARGB32){name="Traigger Overlay"};
+                target.Create();
+                Debug.Log($"Traigger: imagen nativa {width}x{height}, libre={hd}");
+            }
             // Fondo transparente solo para esta imagen; la pantalla y la cámara «Traigger» siguen como estaban.
             var previous=source.targetTexture;var background=source.backgroundColor;var mask=source.cullingMask;
             var clear=background;clear.a=0;source.backgroundColor=clear;source.cullingMask=mask&~(1<<MoviePlayer.Layer)&~CardsMask;
             source.targetTexture=target;source.Render();
             source.targetTexture=previous;source.backgroundColor=background;source.cullingMask=mask;source.ResetAspect();
             if(!SystemInfo.supportsAsyncGPUReadback||asyncErrors>3){ReadDirect(width,height);return;}
-            if(pending>=2)return;pending++;
+            pending++;
             AsyncGPUReadback.Request(target,0,TextureFormat.RGBA32,request=>{
                 pending--;
                 if(request.hasError){asyncErrors++;Debug.LogWarning("Traigger: falla la lectura asíncrona de la imagen ("+asyncErrors+")");return;}

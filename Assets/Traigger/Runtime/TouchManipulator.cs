@@ -120,13 +120,47 @@ namespace Traigger {
         }
         // Posición de reposo del rig (la fija el controlador); el escalado se hace alrededor de ella.
         public Vector2 RestPosition;
+        // Campo fuera de la condición: el editor y el reproductor deben serializar la misma clase.
+        public bool trackpadScroll;
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+        // Mac: pellizco, zoom inteligente y desplazamiento con dos dedos (Plugins/Apple/TraiggerMacTracking.swift).
+        [System.Runtime.InteropServices.DllImport("TraiggerMoviePlayer")] static extern void TraiggerMacGestureStart();
+        [System.Runtime.InteropServices.DllImport("TraiggerMoviePlayer")] static extern void TraiggerMacGestureRead(float[] values);
+        readonly float[] macGesture=new float[6];bool macGestureStarted;
+        void ZoomAround(Vector2 screen,float factor){
+            Vector2 anchor=(ToSpace(screen)-offset-RestPosition)/scale;
+            scale=Mathf.Clamp(scale*factor,minScale,maxScale);
+            offset=ToSpace(screen)-RestPosition-anchor*scale;
+        }
+        void MacGestures(Vector2 mouse,bool inside){
+            if(!macGestureStarted){try{TraiggerMacGestureStart();macGestureStarted=true;}catch(System.Exception){macGestureStarted=true;return;}}
+            try{TraiggerMacGestureRead(macGesture);}catch(System.Exception){return;}
+            trackpadScroll=macGesture[5]>.5f;
+            if(!inside||(blockedAt!=null&&blockedAt(mouse)))return;
+            // Pellizcar con dos dedos escala al personaje alrededor del cursor.
+            if(Mathf.Abs(macGesture[0])>1e-4f){ZoomAround(mouse,Mathf.Clamp(1+macGesture[0],.5f,2f));Save();}
+            // Doble toque con dos dedos (zoom inteligente): vuelve a la posición y tamaño iniciales.
+            if(macGesture[4]>0)ResetView();
+            // Deslizar con dos dedos mueve al personaje, como arrastrarlo; la dirección es la que tengas en Ajustes del Sistema.
+            if(trackpadScroll&&(macGesture[2]!=0||macGesture[3]!=0)){
+                var delta=new Vector2(macGesture[2],-macGesture[3]);   // AppKit: hacia abajo es positivo; en Unity, negativo
+                offset+=ToSpace(mouse+delta)-ToSpace(mouse);Save();
+            }
+        }
+#endif
         void UpdateMouse(){
             Vector2 mouse=Input.mousePosition;
             bool inside=mouse.x>=0&&mouse.y>=0&&mouse.x<=Screen.width&&mouse.y<=Screen.height;
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+            MacGestures(mouse,inside);
+#endif
             if(Input.GetMouseButtonDown(0)&&inside&&!(blockedAt!=null&&blockedAt(mouse))&&OverCharacter(mouse)){mouseDrag=true;dragging=true;grabWorld=ToSpace(mouse);grabOffset=offset;}
             if(mouseDrag&&Input.GetMouseButton(0))offset=grabOffset+ToSpace(mouse)-grabWorld;
             if(mouseDrag&&Input.GetMouseButtonUp(0)){mouseDrag=false;dragging=false;Save();}
             float wheel=Input.mouseScrollDelta.y;
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+            if(trackpadScroll)wheel=0;   // en el trackpad el desplazamiento mueve, no escala; la rueda del ratón sí escala
+#endif
             if(Mathf.Abs(wheel)>.01f&&inside&&!(blockedAt!=null&&blockedAt(mouse))){
                 Vector2 anchor=(ToSpace(mouse)-offset-RestPosition)/scale;
                 scale=Mathf.Clamp(scale*Mathf.Pow(1.1f,wheel),minScale,maxScale);

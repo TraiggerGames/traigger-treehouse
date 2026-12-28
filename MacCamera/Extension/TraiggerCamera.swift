@@ -53,9 +53,16 @@ final class TraiggerDeviceSource: NSObject, CMIOExtensionDeviceSource {
         } catch { log.error("No se pudieron añadir los flujos: \(error.localizedDescription)") }
     }
 
-    var availableProperties: Set<CMIOExtensionProperty> { [.deviceTransportType, .deviceModel] }
+    // Propiedad propia «tgiu»: 1 mientras alguna app (FaceTime, Photo Booth, Zoom…) muestra la cámara. Traigger la
+    // consulta para dibujar y enviar solo entonces (VirtualCamSender.inUse).
+    static let inUse = CMIOExtensionProperty(rawValue: "4cc_tgiu_glob_0000")
+    var availableProperties: Set<CMIOExtensionProperty> { [.deviceTransportType, .deviceModel, Self.inUse] }
     func deviceProperties(forProperties properties: Set<CMIOExtensionProperty>) throws -> CMIOExtensionDeviceProperties {
         let result = CMIOExtensionDeviceProperties(dictionary: [:])
+        if properties.contains(Self.inUse) {
+            let clients = queue.sync { streamingClients }
+            result.setPropertyState(CMIOExtensionPropertyState(value: NSNumber(value: clients > 0 ? 1 : 0)), forProperty: Self.inUse)
+        }
         if properties.contains(.deviceTransportType) { result.transportType = kIOAudioDeviceTransportTypeVirtual }
         if properties.contains(.deviceModel) { result.model = "Traigger" }
         return result

@@ -72,7 +72,11 @@ struct TraiggerFreeVolume: View {
                 }
                 .padding(10).glassBackgroundEffect()
             }
-            .onDisappear { TraiggerUnity.shared.setWindowVisible(true) }
+            .onAppear { TraiggerPanelHost.store.send("avatar.volume", b: true) }
+            .onDisappear {
+                TraiggerPanelHost.store.send("avatar.volume", b: false)
+                TraiggerUnity.shared.setWindowVisible(true)
+            }
     }
 }
 

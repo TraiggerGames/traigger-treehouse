@@ -15,16 +15,28 @@ struct TraiggerOutfitSwitch: Decodable, Hashable { var id: String?; var label: S
 struct TraiggerCharacter: Decodable, Hashable { var name: String?; var path: String?; var author: String?; var version: String?; var license: String?; var preview: String?; var builtIn: Bool? }
 struct TraiggerControl: Decodable, Hashable { var group: String; var key: String; var label: String; var kind: String; var min: Double; var max: Double; var value: Double }
 
+struct FabricState: Decodable {
+    var name: String
+    var size, x, y: Double
+    var `repeat`: Bool
+}
+
 struct TraiggerState: Decodable {
+    var room: TraiggerRoomState?
+    var fabrics: [FabricState]?
+    var fabricFiles: [String]?
+    var fabricError: String?
     var platform: String?
+    var motionInfo: String?
+    var faceCenter: String?
     var expressions: [String]?; var expression: Int?
     var demo: Bool?; var tracking: Bool?; var naturalSpeech: Bool?; var voiceEmotion: Bool?; var voiceEmotionStrength: Double?
     var emotion: String?; var intonation: String?
     var speechLanguage: Int?; var speechLanguages: [String]?
-    var mouth: String?; var phrases: String?; var heard: String?; var face: String?; var body: String?; var visionSensors: String?
+    var mouth: String?; var phrases: String?; var heard: String?; var face: String?; var body: String?; var visionSensors: String?; var handReport: String?; var legReport: String?; var controllerReport: String?
     var visionAvailable: Bool?; var visionImmersive: Bool?
-    var cameras: [TraiggerCamera]?; var cameraMode: Int?; var saveBattery: Bool?; var invertLegs: Bool?
-    var virtualCameraAvailable: Bool?; var virtualCamera: Bool?; var virtualCameraStatus: String?
+    var cameras: [TraiggerCamera]?; var cameraMode: Int?; var mouthMode: Int?; var mouthStatus: String?; var faceBuild: String?; var faceInput: Int?; var armInput: Int?; var gazeInput: Int?; var clothesShirt: Int?; var clothesShorts: Int?; var saveBattery: Bool?; var invertLegs: Bool?
+    var virtualCameraAvailable: Bool?; var virtualCamera: Bool?; var virtualCameraStatus: String?; var virtualCameraAuto: Bool?; var virtualCameraInstalled: Bool?; var virtualCameraDetects: Bool?
     var voiceProfile: [String]?; var voiceCalibrated: [Bool]?; var voiceStatus: String?; var voiceSync: String?; var voiceUsesProfile: Bool?
     var layout: String?; var cinemaLayout: Bool?; var avatarHidden: Bool?
     var movieAvailable: Bool?; var moviePlaying: Bool?; var moviePaused: Bool?; var movieBrowsing: Bool?; var movieBackground: Bool?
@@ -35,6 +47,7 @@ struct TraiggerState: Decodable {
     var controls: [TraiggerControl]?; var backgroundImage: String?; var backgroundSky: String?
     var webUrl: String?; var webTitle: String?; var webImmersive: Bool?; var cinemaWindow: Bool?; var cinemaImmersive: Bool?; var cinemaScale: Double?
     var characters: [TraiggerCharacter]?; var character: String?; var characterMessage: String?
+    var shirtDesign: String?; var shirtImage: Bool?; var shirtError: String?; var shirtSize: Double?; var shirtHeight: Double?; var shirtX: Double?; var shirtColor: Int?; var shirtDecals: [String]?; var shirtDecal: String?
     var outfits: [TraiggerOutfit]?; var outfit: String?; var outfitOptions: [TraiggerOutfitSwitch]?
     var streamSupported: Bool?; var streamLive: Bool?; var streamStatus: String?
     var screenAspect: Double?; var layerAvatar: [Double]?; var layerMovie: [Double]?; var layerCapture: [Double]?
@@ -51,6 +64,22 @@ protocol TraiggerTransport: AnyObject {
 }
 
 @MainActor final class TraiggerStore: ObservableObject {
+    #if os(macOS)
+    // El interruptor pertenece a la sesión, para conservar el control al cambiar de pestaña.
+    @Published private(set) var webcam = false
+    @Published private(set) var cameraMessage = ""
+    func setWebcam(_ enabled: Bool) {
+        webcam = enabled
+        guard enabled else { MacMotionCamera.shared.stop(); cameraMessage = ""; return }
+        MacMotionCamera.shared.start { [weak self] json in
+            Task { @MainActor [weak self] in
+                guard let self, self.webcam else { return }
+                if json.hasPrefix("{") { self.send("motion.camera", s: json) }
+                else { self.cameraMessage = json }
+            }
+        }
+    }
+    #endif
     @Published private(set) var state = TraiggerState()
     @Published private(set) var connected = false
     // Interfaz oculta del todo (nada en pantalla ni en la cámara «Traigger»).

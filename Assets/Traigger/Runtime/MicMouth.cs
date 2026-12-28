@@ -4,8 +4,14 @@ using UnityEngine;
 namespace Traigger {
     // Boca con la voz: lee el micrófono y convierte el volumen en apertura de la boca. Sirve donde no hay seguimiento
     // facial (Vision Pro, Mac sin iPhone) y se suma a la cámara cuando la hay. Se calibra solo con el ruido de fondo.
+    // Leer primero el micro, después TrueDepth y finalmente animar en el mismo fotograma.
+    [DefaultExecutionOrder(-120)]
     public class MicMouth : MonoBehaviour {
         public bool active=true;
+        // La confirmación usa el nivel instantáneo, sin la cola de la animación.
+        // Intensidad instantánea para las risas sin tono estable. Sin guardar audio.
+        public float LaughLevel {get;private set;}
+        public bool SpeechNow {get;private set;}
         [Range(.5f,4)]public float sensitivity=1.5f;
         public float open {get;private set;}   // 0..1
         public float zcr {get;private set;}    // cruces por cero (agudo / sibilante)
@@ -53,6 +59,7 @@ namespace Traigger {
             device=Microphone.devices[0];clip=Microphone.Start(device,true,1,48000);status="Escuchando: "+device;
         }
         void Update(){
+            SpeechNow=false;LaughLevel=0;
             float rms;
 #pragma warning disable CS0162
             if(Native){
@@ -75,6 +82,8 @@ namespace Traigger {
             peak=Mathf.Max(Mathf.Lerp(peak,noise*4,.001f),rms);
             float level=Mathf.Clamp01((rms-noise*1.8f)/Mathf.Max(.005f,(peak-noise*1.8f)/sensitivity));
             if(VisionCapture.MutesVoice)level=0;
+            LaughLevel=MouthGate.LaughEnergy(level,rms,zcr);
+            SpeechNow=MouthGate.HasVoice(level,rms,pitch,zcr);
             open=level>open?level:Mathf.MoveTowards(open,level,Time.deltaTime*7);
         }
         void OnDisable(){if(nativeRunning){nativeRunning=false;TraiggerVoiceStop();}if(device!=null&&Microphone.IsRecording(device))Microphone.End(device);}

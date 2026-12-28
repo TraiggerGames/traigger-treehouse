@@ -130,7 +130,7 @@ namespace Traigger.Editor {
                     var hem=body.GetComponent<ShirtHemSplit>();if(hem){hem.Sync();if(hem.front.sharedMesh!=hem.rear.sharedMesh)throw new Exception("El bajo no comparte la malla del torso");foreach(var part in body.parts)if(part&&(part.name.Contains("Pelvis")||part.name.Contains("Thigh"))&&hem.rear.sortingOrder>=part.sortingOrder)throw new Exception("El bajo trasero debe ir detrás de los pantalones");}
                     if(bend==0||angle==90)StudioSetup.Render("Validation/Sleeves/after-"+angle+"-elbow-"+bend+".png");
                     if(seams.tubeCorrected&&((angle==0&&bend==0)||(angle==90&&bend==70)||(angle==165&&bend==0))){
-                        var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsSortMode.None),c=>c.name=="Avatar Camera");
+                        var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(),c=>c.name=="Avatar Camera");
                         var oldPosition=camera.transform.position;float oldSize=camera.orthographicSize;
                         try{for(int side=0;side<2;side++){
                             string label=side==0?"Right":"Left";
@@ -140,13 +140,13 @@ namespace Traigger.Editor {
                         }}finally{camera.transform.position=oldPosition;camera.orthographicSize=oldSize;}
                     }
                     if(angle==0&&hem){
-                        var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsSortMode.None),c=>c.name=="Avatar Camera");
+                        var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(),c=>c.name=="Avatar Camera");
                         var oldPosition=camera.transform.position;float oldSize=camera.orthographicSize;
                         try{camera.transform.position=new Vector3(0,1.95f,oldPosition.z);camera.orthographicSize=.75f;StudioSetup.Render("Validation/Sleeves/hem-close-elbow-"+bend+".png");}
                         finally{camera.transform.position=oldPosition;camera.orthographicSize=oldSize;}
                     }
                     if((angle==0||angle==90||angle==165)&&bend==0){
-                        var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsSortMode.None),c=>c.name=="Avatar Camera");
+                        var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(),c=>c.name=="Avatar Camera");
                         var oldPosition=camera.transform.position;float oldSize=camera.orthographicSize;
                         try{camera.transform.position=new Vector3(0,body.torsoRenderer.bounds.max.y-.25f,oldPosition.z);camera.orthographicSize=.85f;
                             StudioSetup.Render("Validation/Sleeves/close-"+angle+".png");}

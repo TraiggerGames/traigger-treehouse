@@ -14,6 +14,7 @@ namespace Traigger.Editor {
             var body=UnityEngine.Object.FindAnyObjectByType<KemonoBodyRig>();if(!body)throw new Exception("Abre el cuerpo nuevo");var rig=body.rig;
             rig.CaptureRest();Directory.CreateDirectory("Validation");var messages=new List<string>();
             try{
+                body.GetComponent<SleeveSeams>()?.PrepareShoulders();
                 int expected=16+(System.Array.Exists(body.parts,x=>x&&x.name=="Kemono_NeckFill")?1:0);if(body.parts.Length!=expected)throw new Exception("Se esperaban "+expected+" piezas independientes");
                 foreach(var r in body.parts)foreach(var w in r.sharedMesh.boneWeights){
                     float sum=w.weight0+w.weight1+w.weight2+w.weight3;if(Mathf.Abs(sum-1)>.0001f)throw new Exception("Pesos no normalizados: "+r.name);
@@ -31,12 +32,21 @@ namespace Traigger.Editor {
                 // En el alcance extremo (brazo vertical y codo a ~120°) se acepta el pliegue del interior del codo:
                 // sólo triángulos del brazo y antebrazo a menos de 0,15 del codo, y nunca por debajo de 0,03.
                 float elbowCrease=1;const float creaseRadius=.15f,creaseMinimum=.03f;
-                foreach(var pose in new[]{"arms","wave","wrists","legs","reach"}){
+                foreach(var pose in new[]{"arms","wave","wrists","legs","reach","waveIn","waveOut","stepLeft","stepRight"}){
                     rig.ResetPose();
                     if(pose=="arms"){rig.Rotate("RightUpperArm",-50);rig.Rotate("LeftUpperArm",50);}
                     if(pose=="wave"){rig.Rotate("RightUpperArm",-55);rig.Rotate("RightLowerArm",-70);rig.Rotate("RightHand",15);}
                     if(pose=="wrists"){rig.Rotate("RightHand",-50);rig.Rotate("LeftHand",50);}
                     if(pose=="legs"){rig.Rotate("RightUpperLeg",-16);rig.Rotate("RightLowerLeg",30);rig.Rotate("RightFoot",-12);}
+                    // Comprueba ambos extremos de los gestos que reproduce el panel.
+                    if(pose=="waveIn"||pose=="waveOut"){
+                        float swing=pose=="waveIn"?-1:1;
+                        rig.Rotate("RightUpperArm",-60);rig.Rotate("RightLowerArm",-75+10*swing);rig.Rotate("RightHand",-14+24*swing);
+                    }
+                    if(pose=="stepLeft"||pose=="stepRight"){
+                        string side=pose=="stepLeft"?"Right":"Left";float sign=pose=="stepLeft"?1:-1;
+                        rig.Rotate(side+"UpperLeg",-18*sign);rig.Rotate(side+"LowerLeg",25*sign);rig.Rotate(side+"Foot",-12*sign);
+                    }
                     if(pose=="reach"){
                         var a=Bone(rig,"RightUpperArm");var b=Bone(rig,"RightLowerArm");var c=Bone(rig,"RightHand");
                         float upper=Vector3.Distance(a.position,b.position),lower=Vector3.Distance(b.position,c.position);
@@ -47,7 +57,7 @@ namespace Traigger.Editor {
                     }
                     body.ApplyShoulderFollow();body.ApplyConstraints();body.SyncHelpers();
                     Vector3 elbow=Bone(rig,"RightLowerArm").position;
-                    if(pose!="legs"){
+                    if(pose!="legs"&&!pose.StartsWith("step")){
                         // El hombro acompaña al brazo y deforma la camiseta sólo alrededor de los hombros.
                         var bakedTorso=Bake(body.torsoRenderer);
                         for(int i=0;i<bakedTorso.Length;i++){
@@ -57,13 +67,20 @@ namespace Traigger.Editor {
                         headMovement=Mathf.Max(headMovement,Difference(originalHead,Bake(head)));
                     }
                     foreach(var renderer in body.parts){
+                        float worst=1; int index=0;
                         var vertices=Bake(renderer);var rest=renderer.sharedMesh.vertices;var tri=renderer.sharedMesh.triangles;
                         for(int i=0;i<vertices.Length;i++)if(float.IsNaN(vertices[i].sqrMagnitude)||float.IsInfinity(vertices[i].sqrMagnitude))throw new Exception("Malla no finita");
                         bool arm=renderer.name=="Kemono_UpperArmLeft"||renderer.name=="Kemono_ForearmLeft";
                         for(int i=0;i<tri.Length;i+=3){int a=tri[i],b=tri[i+1],c=tri[i+2];float original=Vector3.Cross(rest[b]-rest[a],rest[c]-rest[a]).magnitude;if(original<=1e-8f)continue;
                             float ratio=Vector3.Cross(vertices[b]-vertices[a],vertices[c]-vertices[a]).magnitude/original;
                             if(pose=="reach"&&arm&&Vector3.Distance((vertices[a]+vertices[b]+vertices[c])/3,elbow)<creaseRadius)elbowCrease=Mathf.Min(elbowCrease,ratio);
-                            else minimumRatio=Mathf.Min(minimumRatio,ratio);}
+                            else {
+                                minimumRatio=Mathf.Min(minimumRatio,ratio);
+                                if(ratio<worst){worst=ratio;index=a;}
+                            }
+                        }
+                        // Identifica la pieza y el punto que se pliegan para poder reproducir el fallo.
+                        if(worst<.10f)messages.Add($"{pose} {renderer.name} {rest[index]:F4} área relativa {worst:F5}");
                     }
                     StudioSetup.Render("Validation/kemono-v12-"+pose+".png");
                 }
@@ -89,7 +106,7 @@ namespace Traigger.Editor {
                 messages.Add("Alcance extremo: pliegue del interior del codo aceptado, área mínima "+elbowCrease.ToString("F3")+" (mínimo exigido "+creaseMinimum+")");
                 File.WriteAllText("Validation/kemono-v12-results.txt","PASS Unity "+Application.unityVersion+"\n"+string.Join("\n",messages)+"\nPoses acotadas verificadas; no certifica todo el recorrido extremo ni un giro 3D.\n");Debug.Log("TRAIGGER_KEMONO_V12_PASS");
             }catch(Exception e){File.WriteAllText("Validation/kemono-v12-results.txt","FAIL: "+e.Message+"\n"+string.Join("\n",messages));throw;}
-            finally{rig.ResetPose();rig.Look(0,0);rig.HairMotion(0,0,0,0);}
+            finally{body.GetComponent<SleeveSeams>()?.RestoreShoulders();rig.ResetPose();body.SyncHelpers();rig.Look(0,0);rig.HairMotion(0,0,0,0);}
         }
     }
 }

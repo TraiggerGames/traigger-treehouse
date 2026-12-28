@@ -9,8 +9,11 @@ namespace Traigger.Editor {
     // Xcode con tu cuenta de Apple. El seguimiento facial usa ARKit con la cámara frontal (TrueDepth).
     public static class IOSBuild {
         // Escena con el cuerpo segmentado nuevo; si no existe, la principal.
-        public static string Scene=>File.Exists("Assets/Traigger/Scenes/TraiggerStudio-KemonoBody.unity")?"Assets/Traigger/Scenes/TraiggerStudio-KemonoBody.unity":"Assets/Traigger/Scenes/TraiggerStudio.unity";
+        public static string Scene=>File.Exists("Assets/Traigger/Scenes/TraiggerStudio-KemonoBody.unity")?"Assets/Traigger/Scenes/TraiggerStudio-KemonoBody.unity":File.Exists("Assets/Traigger/Scenes/TraiggerStudio.unity")?"Assets/Traigger/Scenes/TraiggerStudio.unity":PublicScene;
+        // Sin el arte de Traigger (repositorio público): escena mínima que arranca con Don Cartón.
+        public const string PublicScene="Assets/Traigger/Scenes/Treehouse.unity";
         public const string Output="Builds/iOS";
+        public const string SimulatorOutput="Builds/iOS-Simulator";
         public const string DefaultBundle="com.traigger.vtuberstudio";
         public static void Configure(){
             // Sólo se rellenan valores vacíos: si ya has puesto tu identificador o tu equipo, se respetan.
@@ -26,23 +29,55 @@ namespace Traigger.Editor {
             PlayerSettings.allowedAutorotateToPortraitUpsideDown=false;
         }
         [MenuItem("Traigger/4 · Compilar iPhone / iPad (proyecto de Xcode)")]
-        public static void Build(){
+        public static void Build()=>Export(false);
+        [MenuItem("Traigger/4b · Compilar simulador iOS (Apple Silicon)")]
+        public static void BuildSimulator()=>Export(true);
+
+        // Aunque ambos usen ARM64, Unity debe elegir el SDK correcto antes de generar las librerías.
+        static void Export(bool simulator){
             if(EditorApplication.isPlaying)throw new Exception("Sal de Play antes de compilar");
             if(!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.iOS,BuildTarget.iOS))throw new Exception("Falta el módulo iOS Build Support en Unity Hub");
+            if(!UnityEditor.SceneManagement.EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())return;
+            var previousSdk=PlayerSettings.iOS.sdkVersion;
+            var previousArch=PlayerSettings.iOS.simulatorSdkArchitecture;
+            try{
+                PlayerSettings.iOS.sdkVersion=simulator?iOSSdkVersion.SimulatorSDK:iOSSdkVersion.DeviceSDK;
+                if(simulator)PlayerSettings.iOS.simulatorSdkArchitecture=AppleMobileArchitectureSimulator.ARM64;
+                ExportProject(simulator?SimulatorOutput:Output);
+            }finally{
+                // Los postprocesadores, incluido MediaPipe, ya han elegido sus binarios.
+                if(simulator)PlayerSettings.iOS.simulatorSdkArchitecture=previousArch;
+                PlayerSettings.iOS.sdkVersion=previousSdk;
+                AssetDatabase.SaveAssets();
+            }
+        }
+        static void ExportProject(string destination){
             Configure();
             // Antes de compilar se reconstruye el avatar con lo último (cuerpo nuevo, sombreado de cabeza) y se guarda,
             // para que el iPhone/iPad no muestre una versión antigua guardada en la escena.
-            UnityEditor.SceneManagement.EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo();
             UnityEditor.SceneManagement.EditorSceneManager.OpenScene(Scene);
             Signing.Apply();
             // Unity dibuja con transparencia: Traigger puede flotar encima de la interfaz nativa (navegador).
             PlayerSettings.preserveFramebufferAlpha=true;
-            RepairScene.Repair();
-            var options=new BuildPlayerOptions{scenes=new[]{Scene},locationPathName=Output,target=BuildTarget.iOS,targetGroup=BuildTargetGroup.iOS,options=BuildOptions.None};
+            RepairScene.Repair();RepairScene.VerifyMeshData();
+            var options=new BuildPlayerOptions{scenes=new[]{Scene},locationPathName=destination,target=BuildTarget.iOS,targetGroup=BuildTargetGroup.iOS,options=PlayerSettings.iOS.sdkVersion==iOSSdkVersion.SimulatorSDK?BuildOptions.Development:BuildOptions.None};
             var report=BuildPipeline.BuildPlayer(options);
             if(report.summary.result!=BuildResult.Succeeded)throw new Exception("Compilación iOS fallida: "+report.summary.totalErrors+" errores");
-            Debug.Log("TRAIGGER_IOS_XCODE_PROJECT: "+Path.GetFullPath(Output)+" · ábrelo en Xcode (Unity-iPhone.xcodeproj), elige tu equipo en Signing & Capabilities y pulsa Run");
-            if(!Application.isBatchMode)EditorUtility.RevealInFinder(Path.Combine(Output,"Unity-iPhone.xcodeproj"));
+            Debug.Log("TRAIGGER_IOS_XCODE_PROJECT: "+Path.GetFullPath(destination)+" · ábrelo en Xcode (Unity-iPhone.xcodeproj), selecciona el destino correspondiente y pulsa Run");
+            if(!Application.isBatchMode)EditorUtility.RevealInFinder(Path.Combine(destination,"Unity-iPhone.xcodeproj"));
+        }
+        // Unity copia el framework de Assets para dispositivo. Sustituimos solo la copia
+        // exportada al simulador, manteniendo las referencias de enlace y de incrustación.
+        [PostProcessBuild(250)]
+        public static void InstallSimulatorVlc(BuildTarget target,string path){
+            if(target!=BuildTarget.iOS || PlayerSettings.iOS.sdkVersion!=iOSSdkVersion.SimulatorSDK)return;
+            string source=Path.GetFullPath("ThirdParty/VLCKit/extracted-4/VLCKit-binary/VLCKit.xcframework/ios-arm64_x86_64-simulator/VLCKit.framework");
+            string destination=Path.GetFullPath(Path.Combine(path,"Frameworks/Traigger/Plugins/iOS/VLCKit.framework"));
+            if(!File.Exists(Path.Combine(source,"VLCKit")))
+                throw new UnityEditor.Build.BuildFailedException("Falta VLCKit para el simulador. Ejecuta Tools/fetch_thirdparty.sh vlckit y vuelve a exportar.");
+            if(!Directory.Exists(destination))
+                throw new UnityEditor.Build.BuildFailedException("No se encontró VLCKit en el proyecto exportado: "+destination);
+            FileUtil.ReplaceDirectory(source,destination);
         }
         // El plugin de seguimiento facial necesita ARKit enlazado en UnityFramework.
         [PostProcessBuild(100)]
@@ -50,6 +85,11 @@ namespace Traigger.Editor {
         // saltaba en silencio (sin permisos de red local ni de voz en el proyecto de Xcode).
         public static void AddArkit(BuildTarget target,string path){
             if(target!=BuildTarget.iOS)return;
+            // Unity puede excluir cabeceras nativas del proyecto exportado.
+            foreach(var file in System.IO.Directory.GetFiles(path,"TraiggerFaceTracking.mm",System.IO.SearchOption.AllDirectories)){
+                var header=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(file),"TraiggerPose.h");
+                if(!System.IO.File.Exists(header))System.IO.File.Copy("Assets/Traigger/Plugins/iOS/TraiggerPose.h",header);
+            }
             string projectPath=UnityEditor.iOS.Xcode.PBXProject.GetPBXProjectPath(path);
             var project=new UnityEditor.iOS.Xcode.PBXProject();project.ReadFromFile(projectPath);
             string framework=project.GetUnityFrameworkTargetGuid();

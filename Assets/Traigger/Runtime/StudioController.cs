@@ -2,6 +2,8 @@ using UnityEngine;
 namespace Traigger {
     public partial class StudioController : MonoBehaviour {
         public FacialExpressionRig facialExpressions;
+        // Permite sacar la lengua aunque la cámara sólo detecte el resto de la cara.
+        [Range(0,1)] public float tongueOverride;
         public LayeredEyeRig layeredEyes;
         public HairDetailRig hairDetails;
         public AvatarFraming framing;
@@ -13,7 +15,7 @@ namespace Traigger {
             float left=Mathf.Min(.65f,(panelWidth+24)*scale/Mathf.Max(1,Screen.width));return new Rect(left,0,1-left,1);
         }}
         public AvatarRig rig; public FaceReceiver receiver;
-        public struct PoseState{public float roll,yaw,pitch,chest,hips,armLeft,armRight,mouth,breathe,blinkLeft,blinkRight,smile,mouthShape;}
+        public struct PoseState{public FaceFrame expression;public Vector2 look;public bool useFrontBody,liveEyes,separateEyes;public float roll,yaw,pitch,chest,hips,armLeft,armRight,mouth,breathe,blinkLeft,blinkRight,smile,mouthShape;}
         public PoseState Pose{get;private set;}
         public ARKitFaceSource deviceFace;      // seguimiento facial del propio iPhone/iPad (ARKit)
 #if UNITY_IOS&&!UNITY_EDITOR
@@ -74,7 +76,7 @@ namespace Traigger {
         // Cámara del iPhone/iPad: 0 frontal · cara (ARKit Face ID); 1 frontal · cuerpo; 2 trasera · cuerpo;
         // 3 ultra gran angular · cuerpo; 4 cuerpo 3D (ARKit con la trasera y LiDAR). En los modos de cuerpo el
         // personaje se mueve en el propio aparato y, si hay unas Vision Pro en la misma Wi-Fi, también allí.
-        static readonly string[] CameraModeNames={"Frontal · cara","Frontal · cuerpo","Trasera · cuerpo","Ultra gran angular · cuerpo","Cuerpo 3D (ARKit)"};
+        static readonly string[] CameraModeNames={"Frontal · ARKit + Vision","Frontal · cuerpo","Trasera · cuerpo","Ultra gran angular · cuerpo","Cuerpo 3D (ARKit)"};
         int cameraMode=-1,cameraModes=-1;bool saveBattery;
         [Tooltip("Si al abrir las piernas el personaje las cierra (o dobla la rodilla al revés), actívalo.")]public bool invertLegs;
 #if UNITY_IOS && !UNITY_EDITOR
@@ -97,11 +99,12 @@ namespace Traigger {
         void SetCameraMode(int m){
             cameraMode=m;PlayerPrefs.SetInt("traigger.cameraMode",m);
             // Una cámara no puede usarse a la vez para la cara (ARKit) y para el cuerpo.
+            if(m==0)TraiggerBodySensorStop();
             if(deviceFace)deviceFace.enabled=m==0;
             if(m>0&&!vision){var input=new GameObject("TraiggerVisionInput");vision=input.AddComponent<VisionMotionInput>();}
             if(avatarCamera)avatarCamera.enabled=!(m>0&&saveBattery);
             Screen.sleepTimeout=SleepTimeout.NeverSleep;
-            if(m>0)TraiggerBodySensorStartMode(m);else TraiggerBodySensorStop();
+            if(m>0)TraiggerBodySensorStartMode(m);
         }
         // Los fotogramas del cuerpo entran por el mismo lector que los de Vision Pro.
         void ReadBodySensor(){
@@ -240,6 +243,9 @@ namespace Traigger {
         readonly Channel hair=new Channel();
         Transform leftEye,rightEye,chestBone,headBone;Vector3 eyeL,eyeR,chestRest,headRest;float neckStretch=.3f;
         float nextBlink=2.4f,blinkStart=-100,previousRoll,previousYaw,blinkInterval=4.1f;
+        // Personalidad de la cara con cámara normal (ExpressiveFace): se puede apagar en Ajustar → Cara.
+        public bool expressiveFace=true;
+        readonly ExpressiveFace expressive=new ExpressiveFace();float pupilBase=-1,pupilSet=-1;
         Vector2 panelScroll,gazeSmooth;
         // Mac: cámara virtual «Traigger» para FaceTime y demás videollamadas (VirtualCameraOutput, MacCamera).
         VirtualCameraOutput virtualCamera;
@@ -247,6 +253,9 @@ namespace Traigger {
         MoviePlayer movie;
         TraiggerBridge bridge;
         void Start(){
+            faceInput=PlayerPrefs.GetInt("traigger.faceInput",0);
+            armInput=PlayerPrefs.GetInt("traigger.armInput",0);
+            gazeInput=PlayerPrefs.GetInt("traigger.gazeInput",0);
             StudioCloud.Pull(); // escenas y carteles de iCloud antes de usarlos
             if(MoviePlayer.Supported&&avatarCamera){movie=gameObject.AddComponent<MoviePlayer>();movie.target=avatarCamera;}
             ApplyLayerRects(); // posición de la película y la capturadora guardada en el modo layout
@@ -260,10 +269,12 @@ namespace Traigger {
             VisionBackground.SetImage(PlayerPrefs.GetString("traigger.backgroundImage",""));
             if(Application.platform==RuntimePlatform.VisionOS&&PlayerPrefs.GetString("traigger.backgroundSky","")!="")VisionBackground.SetSky(PlayerPrefs.GetString("traigger.backgroundSky",""));
             // Fuera del editor de Unity no hay panel OnGUI: solo la interfaz nativa.
-            if(!Application.isEditor)showPanel=false;
+            if(!Application.isEditor)showPanel=Application.platform==RuntimePlatform.WindowsPlayer||Application.platform==RuntimePlatform.Android;
             if(VirtualCameraOutput.Supported&&avatarCamera){
                 virtualCamera=gameObject.AddComponent<VirtualCameraOutput>();virtualCamera.source=avatarCamera;
-                virtualCamera.active=PlayerPrefs.GetInt("traigger.virtualCamera",0)==1;
+                // En el Mac viene encendida en modo automático: no gasta nada hasta que una app abre la cámara «Traigger».
+                virtualCamera.active=PlayerPrefs.GetInt("traigger.virtualCamera",VirtualCameraOutput.CanDetectUse?1:0)==1;
+                virtualCamera.automatic=PlayerPrefs.GetInt("traigger.virtualCamera.auto",1)==1;
             }
             // Emisión en directo: iPhone, iPad, Mac y Vision Pro.
             if(StreamOutput.Supported&&avatarCamera){stream=gameObject.AddComponent<StreamOutput>();stream.source=avatarCamera;}
@@ -352,17 +363,41 @@ namespace Traigger {
             cinemaLayout=PlayerPrefs.GetInt("traigger.cinemaLayout",1)==1;
             if(!string.IsNullOrEmpty(currentScene))ApplyScene(currentScene);
         }
+        float faceDemoEnd;
+        public Vector2 walkPosition,walkVelocity;
+        public float walkPhase;
+        bool returning;
+        public void CenterWalk(){returning=true;}
+        void UpdateWalk(){
+            if(!vision)return;
+            int buttons=vision.TakeButtons();
+            if((buttons&1)!=0)StartWave();
+            if((buttons&2)!=0)tailTestEnd=Time.unscaledTime+6;
+            if((buttons&4)!=0||!vision.immersive)CenterWalk();
+            float dt=Mathf.Min(Time.unscaledDeltaTime,.05f);
+            var input=Previewing?Vector2.zero:vision.Walk;
+            if(returning){
+                walkPosition=Vector2.MoveTowards(walkPosition,Vector2.zero,dt*2);
+                returning=walkPosition.sqrMagnitude>0;
+                walkVelocity=Vector2.zero;
+                return;
+            }
+            // Límites de escenario. Nunca modificamos la cámara ni el espacio físico.
+            walkVelocity=Vector2.MoveTowards(walkVelocity,input,dt*5);
+            walkPosition+=walkVelocity*dt*.72f;
+            walkPosition.x=Mathf.Clamp(walkPosition.x,-1,1);
+            walkPosition.y=Mathf.Clamp(walkPosition.y,-1,1);
+            walkPhase=Mathf.Repeat(walkPhase+dt*7*walkVelocity.magnitude,2*Mathf.PI);
+        }
         void Update(){
+            UpdateWalk();
             SyncCloud();
             if(!rig)return;
-            UpdateCinemaLayout();
+            UpdatePosePreview();UpdateWave(Mathf.Min(Time.deltaTime,.05f));UpdateHug(Mathf.Min(Time.deltaTime,.05f));
+            UpdateCinemaLayout();UpdateDesktopWindow();LoadPhoneFace();
             if(Application.platform==RuntimePlatform.IPhonePlayer){if(cameraMode<0)SetCameraMode(Mathf.Clamp(PlayerPrefs.GetInt("traigger.cameraMode",0),0,4));ReadBodySensor();}
-            if(Application.isEditor&&Input.GetKeyDown(KeyCode.Tab))showPanel=!showPanel;
-            if(Input.GetKeyDown(KeyCode.Space))mouth=mouth>.5f?0:1;
-            if(Input.GetKeyDown(KeyCode.Alpha1)){smile=0;mouth=0;blinkLeft=blinkRight=0;}
-            if(Input.GetKeyDown(KeyCode.Alpha2))smile=1;
-            if(Input.GetKeyDown(KeyCode.Alpha3))blinkLeft=blinkRight=1;
-            if(Input.GetKeyDown(KeyCode.R)){head=turn=nod=lateral=mouth=smile=blinkLeft=blinkRight=armLeft=armRight=legLeft=legRight=torso=hips=neck=tail=earLeft=earRight=earMood=0;ResetBodyPose();demo=false;}
+            HandleKeyboard();HandleHandGestures();
+            ApplyClothesColors();
             // En vertical (iPhone) se amplía el encuadre para que quepan brazos y cola; luego se ajusta con el pellizco.
             if(avatarCamera&&Application.isMobilePlatform&&(!framing||!framing.Active))avatarCamera.orthographicSize=Mathf.Max(2.8f,1.8f/Mathf.Max(.1f,avatarCamera.aspect));
             float t=Time.time,dt=Mathf.Min(Time.deltaTime,.05f);if(dt<=0)return;
@@ -372,10 +407,18 @@ namespace Traigger {
             if(tracking){
                 // La cara que llega de otro aparato (p. ej. el iPhone como Face ID mientras el iPad usa la capturadora)
                 // manda sobre la propia: si alguien la envía es porque aquí no hay Face ID completo.
-                if(receiver&&receiver.latest!=null&&Time.unscaledTime-receiver.lastArrival<.5f)liveFrame=receiver.latest;
-                else if(deviceFace&&deviceFace.latest!=null&&Time.unscaledTime-deviceFace.lastArrival<.5f)liveFrame=deviceFace.latest;
+                bool netFace=(faceInput==0||faceInput==2)&&receiver&&receiver.latest!=null&&Time.unscaledTime-receiver.lastArrival<.5f;
+                bool ownFace=faceInput<=1&&deviceFace&&deviceFace.isActiveAndEnabled&&deviceFace.latest!=null&&Time.unscaledTime-deviceFace.lastArrival<.5f;
+                // Mac: basta con su propia cámara; el iPhone solo entra si el Mac no tiene cámara o no ve la cara,
+                // o si envía Face ID (boca verificada por TrueDepth), que es más preciso que la cámara del Mac.
+                if(MacFirst&&faceInput==0&&ownFace&&netFace&&!receiver.latest.mouthVerified)netFace=false;
+                // Face ID (ARKit TrueDepth) en este aparato: siempre gana a la cara de otro aparato salvo que elijas «Red».
+                if(faceInput!=2&&ownFace&&deviceFace.TrueDepthLive)netFace=false;
+                if(netFace)liveFrame=receiver.latest;
+                else if(ownFace)liveFrame=deviceFace.latest;
                 RelayFace();
             }
+            UpdateMotion(ref liveFrame);
             bool live=liveFrame!=null;
             if(Time.unscaledTime-faceDiagAt>3){faceDiagAt=Time.unscaledTime;Debug.Log($"Traigger: seguimiento {(tracking?"activo":"apagado")}, cara {(live?"en vivo":"sin datos")}, modo de cámara {cameraMode}, fuente {(deviceFace?(deviceFace.enabled?"activa":"desactivada"):"ninguna")}");}
             // Vision Pro: la cabeza del casco mueve la del personaje (no hay cara ni ojos: visionOS no los da a las apps).
@@ -384,6 +427,16 @@ namespace Traigger {
             bool bodyLive=tracking&&vision&&vision.bodyLive&&!visionLive;
             if(!live&&bodyLive){targetRoll=head+Mathf.Clamp(vision.bodyRoll,-25,25);targetYaw=turn+Mathf.Clamp(vision.bodyYaw,-18,18);targetPitch=nod+Mathf.Clamp(vision.bodyPitch,-12,12);}
             if(!live&&visionLive){targetRoll=head+vision.roll;targetYaw=turn+vision.yaw*.6f;targetPitch=nod+vision.pitch*.6f;gazeX=Mathf.Clamp(vision.yaw/40f,-1,1)*.4f;}
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+            // Cámara normal del Mac: pestañeos con carácter, ojos felices, ceja pícara y pupilas tiernas (ExpressiveFace).
+            if(live&&deviceFace&&liveFrame==deviceFace.latest&&expressiveFace){
+                expressive.Process(liveFrame,t,dt);
+                if(layeredEyes){
+                    if(pupilBase<0||Mathf.Abs(layeredEyes.pupilScale-pupilSet)>.002f)pupilBase=layeredEyes.pupilScale;   // si lo cambias a mano, manda tu valor
+                    pupilSet=Mathf.Clamp(pupilBase*expressive.pupil,.75f,1.25f);layeredEyes.pupilScale=pupilSet;
+                }
+            }
+#endif
             if(live){var f=liveFrame;targetRoll=f.headRoll;targetYaw=f.headYaw;targetPitch=f.headPitch;targetJaw=f.jawOpen;l=f.eyeBlinkLeft;r=f.eyeBlinkRight;gazeX=f.eyeLookX;gazeY=f.eyeLookY;}
             else if(demo){
                 // Respiración y cambios de atención discretos, sin mover las piernas como péndulos.
@@ -399,6 +452,15 @@ namespace Traigger {
             FaceFrame expressionFrame=facialExpressions&&facialExpressions.manual?facialExpressions.manualFrame:liveFrame;
             if(facialExpressions&&facialExpressions.manual){targetJaw=expressionFrame.jawOpen;l=Mathf.Max(l,expressionFrame.eyeBlinkLeft);r=Mathf.Max(r,expressionFrame.eyeBlinkRight);}
             if(expressionFrame!=null)targetJaw=Mathf.Max(targetJaw,Mathf.Clamp01(expressionFrame.tongueOut)*.35f);
+            bool faceDemo=faceDemoEnd>Time.unscaledTime;
+            if(faceDemo){
+                float phase=12-(faceDemoEnd-Time.unscaledTime);
+                int step=Mathf.FloorToInt(phase/1.5f);
+                float tFace=phase-step*1.5f;
+                expressionFrame=Skin3DAvatar.FaceSample(step+1,Mathf.SmoothStep(0,1,Mathf.Min(tFace,1.5f-tFace)/.32f));
+                targetJaw=expressionFrame.jawOpen;l=expressionFrame.eyeBlinkLeft;r=expressionFrame.eyeBlinkRight;
+            }
+            bool directFace=!faceDemo && live && liveFrame.directFace && expressionFrame==liveFrame;
             BlendExpression(dt);
             // En Vision Pro la voz llega ya aislada por el sistema; el micrófono de Unity queda como reserva.
             bool nativeVoice=vision&&Time.unscaledTime-vision.lastVoice<.5f;
@@ -409,38 +471,96 @@ namespace Traigger {
             if(live&&liveFrame!=null)sniff.FeedFace((liveFrame.noseSneerLeft+liveFrame.noseSneerRight)*.5f,liveFrame.jawOpen,Time.unscaledTime);
             sniff.Update(Time.unscaledTime,dt);
             // Olfateando, el soplido no debe abrir la boca.
-            if(hasVoice)targetJaw=Mathf.Max(targetJaw,voiceOpen*(1-sniff.amount));
+            // Con Face ID la boca, la lengua y las muecas salen de tu cara; la voz solo la mueve sin seguimiento preciso.
+            bool preciseFace=live&&liveFrame.mouthVerified;
+            // Sin cara visible en ARKit, el ruido no activa el modo de voz por sí solo.
+            if(!live&&tracking&&faceInput<=1&&deviceFace&&deviceFace.UsingARKit){
+                preciseFace=true;
+                if(!faceDemo && !(facialExpressions&&facialExpressions.manual))
+                    targetJaw=Mathf.Max(targetJaw,deviceFace.SpeechBridge);
+            }
+            if(!faceDemo&&hasVoice&&!preciseFace)targetJaw=Mathf.Max(targetJaw,voiceOpen*(1-sniff.amount));
             if(speechLanguage<0){speechLanguage=Mathf.Clamp(PlayerPrefs.GetInt("traigger.speechLanguage",0),0,SpeechLanguageCodes.Length-1);ApplySpeechLanguage();}
             bool armsTracked=visionLive&&(vision.leftTracked||vision.rightTracked)||bodyLive;
             UpdateEmotion(hasVoice?voiceOpen:0,nativeVoice?vision.voicePitch:mic&&mic.active?mic.pitch:0,voiceZcr,voiceLow,dt,armsTracked);
             // Olfateo: orejas erguidas y hacia delante, hocico un poco arriba.
-            if(sniff.amount>0){float k=sniff.amount;emotionOffset.earMood+=.6f*k;emotionOffset.earLeft-=10*k;emotionOffset.earRight+=10*k;targetPitch+=4*k;targetJaw*=1-.8f*k;}
-            ApplyEmotion(1);targetRoll+=emotionOffset.head;targetPitch+=emotionPitch;targetYaw+=emotionYaw;
+            if(sniff.amount>0){float k=sniff.amount;emotionOffset.earMood+=.6f*k;emotionOffset.earLeft-=10*k;emotionOffset.earRight+=10*k;if(!directFace)targetPitch+=4*k;if(!preciseFace)targetJaw*=1-.8f*k;}
+            ApplyEmotion(1);
+            // Las orejas y la cola pueden reaccionar a la voz, la pose capturada manda.
+            if(!directFace){targetRoll+=emotionOffset.head;targetPitch+=emotionPitch;targetYaw+=emotionYaw;}
             // Sin cámara de cara, la voz anima cabeza, mirada, boca y orejas de forma natural.
-            speechWeight=Mathf.MoveTowards(speechWeight,naturalSpeech&&!live&&hasVoice?1:0,dt*2);
+            speechWeight=directFace?0:Mathf.MoveTowards(speechWeight,naturalSpeech&&!live&&hasVoice?1:0,dt*2);
             speech.Step(hasVoice?voiceOpen:0,voiceZcr,voiceLow,dt,t);
             targetRoll+=speech.roll*speechWeight;targetYaw+=speech.yaw*speechWeight;targetPitch+=speech.pitch*speechWeight;
             if(speechWeight>0){gazeX=Mathf.Lerp(gazeX,speech.gazeX,speechWeight);gazeY=Mathf.Lerp(gazeY,speech.gazeY,speechWeight);}
-            float rr=roll.Step(Mathf.Clamp(targetRoll,-20,20),response,dt);
-            float yy=yaw.Step(Mathf.Clamp(targetYaw,-18,18),response*.85f,dt);
-            float pp=pitch.Step(Mathf.Clamp(targetPitch,-12,12),response,dt);
+            // La mirada manual o remota tiene prioridad sobre los gestos de voz.
+            if(gazeInput==1){gazeX=targetYaw/24f;gazeY=targetPitch/18f;}
+            if(gazeInput==2){gazeX=manualX;gazeY=manualY;}
+            if(gazeInput==3){
+                var eyes=networkEyes;
+                if(eyes==null&&tracking&&receiver&&Time.unscaledTime-receiver.lastArrival<.5f)eyes=receiver.latest;
+                gazeX=eyes?.eyeLookX??0;gazeY=eyes?.eyeLookY??0;
+            }
+            if(gazeInput==4){gazeX=visionLive?vision.stick.x:0;gazeY=visionLive?vision.stick.y:0;}
+            ApplyPointerLook(ref targetYaw,ref targetPitch,ref gazeX,ref gazeY,dt);
+            // Face ID ya llega limpio a 60 muestras por segundo: el suavizado largo solo añadía retraso.
+            bool capturedHead=live&&liveFrame.mouthVerified&&!faceDemo;
+            float headTime=capturedHead?Mathf.Min(response,.055f):response;
+            // El abrazo mece la cabeza y, sin cámara de cara, cierra los ojos y sonríe.
+            float hug=HugAmount,squeeze=hug*HugClose;var hugArm=HugArm2D(HugTime,HugClose);
+            targetRoll+=7*squeeze*HugRock(HugTime);if(!live)l=r=Mathf.Max(Mathf.Max(l,r),squeeze);
+            float rr=roll.Step(Mathf.Clamp(targetRoll,-20,20),headTime,dt);
+            float yy=yaw.Step(Mathf.Clamp(targetYaw,-18,18),headTime*.85f,dt);
+            float pp=pitch.Step(Mathf.Clamp(targetPitch,-12,12),headTime,dt);
             // Boca: zona muerta pequeña para el temblor de la cámara y respuesta casi inmediata al abrir (para no ir
             // detrás de la voz); al cerrar es algo más lenta. La forma (ancha o en «o/u») viene de la sonrisa y los labios.
             float mouthTarget=Mathf.InverseLerp(.04f,.7f,Mathf.Clamp01(targetJaw));mouthTarget=1-(1-mouthTarget)*(1-mouthTarget);
-            float shapeTarget=expressionFrame!=null?Mathf.Clamp((expressionFrame.mouthSmileLeft+expressionFrame.mouthSmileRight)*.9f-(expressionFrame.mouthFunnel+expressionFrame.mouthPucker)*.9f,-1,1):Mathf.Clamp(smile*.6f+speech.mouthShape*speechWeight,-1,1);
+            float shapeTarget=expressionFrame!=null?Mathf.Clamp((expressionFrame.mouthSmileLeft+expressionFrame.mouthSmileRight)*.9f-(expressionFrame.mouthFunnel+expressionFrame.mouthPucker)*.9f,-1,1):Mathf.Clamp(smile*.6f+speech.mouthShape*speechWeight+.8f*squeeze,-1,1);
             float mouthShape=mouthShapeChannel.Step(shapeTarget,mouthSmoothing*1.5f+.02f,dt);
-            float jj=jaw.Step(mouthTarget,mouthTarget>jaw.value?mouthSmoothing:mouthSmoothing*2.2f,dt),ll=bl.Step(Mathf.Clamp01(l),.025f,dt),bb=br.Step(Mathf.Clamp01(r),.025f,dt);
+            // TrueDepth ya valida dos muestras. Conservar el ajuste del usuario,
+            // reduciendo la segunda espera al abrir y al enlazar sílabas.
+            bool verifiedJaw=live && liveFrame.mouthVerified && !faceDemo && !(facialExpressions&&facialExpressions.manual);
+            // No aplicar un segundo umbral ni arrastrar la velocidad de la pose anterior.
+            if(directFace){
+                mouthTarget=Mathf.Clamp01(targetJaw*1.95f);
+                jaw.value=mouthTarget;jaw.velocity=0;
+                mouthShapeChannel.value=mouthShape=shapeTarget;mouthShapeChannel.velocity=0;
+            }
+            float attack=verifiedJaw?mouthSmoothing*.45f:mouthSmoothing;
+            // Un cierre real debe alcanzar el labio antes de la siguiente vocal.
+            float release=verifiedJaw ? mouthSmoothing*(mouthTarget<.01f?.32f:.75f) : mouthSmoothing*2.2f;
+            float jj=jaw.Step(mouthTarget,mouthTarget>jaw.value?attack:release,dt),ll=bl.Step(Mathf.Clamp01(l),.025f,dt),bb=br.Step(Mathf.Clamp01(r),.025f,dt);
             float breathe=demo?Mathf.Sin(t*1.65f)*.5f+.5f:0;
-            float sideTarget=lateral+yy/18f*.55f+(demo?Mathf.Sin(t*.54f)*.28f+Noise(t*.19f,150)*.7f:0);
+            // Con captura real el cuerpo apenas acompaña: el balanceo automático, más lento que la cabeza, parecía borrachera.
+            float idle=capturedHead?.2f:1;
+            float sideTarget=lateral+yy/18f*(capturedHead?.15f:.55f)+(demo?(Mathf.Sin(t*.54f)*.28f+Noise(t*.19f,150)*.7f)*idle:0);
             float sway=side.Step(Mathf.Clamp(sideTarget,-1,1)*lateralAmount,.40f,dt);
-            float cc=chest.Step(torso+(bodyLive?Mathf.Clamp(vision.bodyLean,-20,20)*.6f:0)+rr*.13f+yy*.025f-sway*2.6f+(demo?Noise(t*.15f,77)*.7f:0),.42f,dt);
+            float cc=chest.Step(torso+(bodyLive?Mathf.Clamp(vision.bodyLean,-20,20)*.6f:0)+rr*.13f+yy*.025f-sway*2.6f+(demo?Noise(t*.15f,77)*.7f*idle:0),.42f,dt);
             float hh=hip.Step(hips-cc*.22f,.65f,dt);
             // Hacia dentro el brazo cruzaría el torso, que el dibujo frontal no tiene; se limita ese lado.
             // Sin espejo: tu mano izquierda mueve el brazo de la izquierda de la pantalla.
             float visionArmL=visionLive&&vision.leftTracked?-vision.leftArm*110:0,visionArmR=visionLive&&vision.rightTracked?vision.rightArm*110:0;
             if(bodyLive){if(vision.bodyLeftTracked)visionArmL=-Mathf.Max(0,vision.bodyArmLeft-15);if(vision.bodyRightTracked)visionArmR=Mathf.Max(0,vision.bodyArmRight-15);}
-            float al=leftArm.Step(Mathf.Clamp(armLeft+visionArmL-speech.armSway*speechWeight,-135,135)+(demo?Noise(t*.24f,85)*1.8f:0)-cc*.25f,.32f,dt);
-            float ar=rightArm.Step(Mathf.Clamp(armRight+visionArmR+speech.armSway*speechWeight,-135,135)+(demo?Noise(t*.22f,94)*1.6f:0)-cc*.25f,.35f,dt);
+            // Convertir ángulos absolutos de cámara en giros relativos del dibujo.
+            float upperInputL=0,upperInputR=0,handInputL=0,handInputR=0;
+            if(armInput>=2)visionArmL=visionArmR=0;
+            if(previewActive)visionArmL=visionArmR=0;
+            else if(motionLive){
+                void ReadArm(int i,int h,float sign,ref float upper,ref float lower,ref float wrist){
+                    if(motion[i+2]<1)return;
+                    upper=sign*Mathf.Clamp(motion[i]-15,-25,115);
+                    lower=motion[i+2]>=2?sign*Mathf.Clamp(Mathf.DeltaAngle(motion[i],motion[i+1]),-120,125):0;
+                    if(motion[h+1]>0)wrist=sign*Mathf.Clamp(Mathf.DeltaAngle(motion[i+1],motion[h]),-38,38);
+                }
+                ReadArm(1,7,-1,ref upperInputL,ref visionArmL,ref handInputL);
+                ReadArm(4,9,1,ref upperInputR,ref visionArmR,ref handInputR);
+            }else if(bodyLive&&armInput<=1){
+                if(vision.bodyLeftTracked){upperInputL=Mathf.Clamp(visionArmL+vision.elbowBend.x*.5f,-115,15);visionArmL=-vision.elbowBend.x;}
+                if(vision.bodyRightTracked){upperInputR=Mathf.Clamp(visionArmR-vision.elbowBend.y*.5f,-15,115);visionArmR=vision.elbowBend.y;}
+            }
+            float wave=WaveAmount,swing=Mathf.Sin((WaveTime-.8f)*Mathf.PI*2.2f);
+            float al=leftArm.Step(Mathf.Lerp(Mathf.Lerp(Mathf.Clamp(armLeft+visionArmL-speech.armSway*speechWeight,-135,135),-72+19*swing,wave),hugArm.y,hug)+(demo?Noise(t*.24f,85)*1.8f:0)-cc*.25f,.32f,dt);
+            float ar=rightArm.Step(Mathf.Lerp(Mathf.Clamp(armRight+visionArmR+speech.armSway*speechWeight,-135,135),-hugArm.y,hug)+(demo?Noise(t*.22f,94)*1.6f:0)-cc*.25f,.35f,dt);
             float userScale=manipulator?manipulator.scale:1;Vector3 userOffset=manipulator?(Vector3)manipulator.offset:Vector3.zero;
             rig.ResetPose();rig.transform.localScale=rootScale*userScale;rig.transform.localPosition=rootRest+userOffset+new Vector3(sway*.15f*userScale,0,0);
             var stage=rig.transform.parent;Vector3 Stage(Vector3 local){var point=rootRest+userOffset+Vector3.Scale(rootScale*userScale,local);return stage?stage.TransformPoint(point):point;}
@@ -452,18 +572,22 @@ namespace Traigger {
             // Cadena completa: hombro, brazo, codo y muñeca. Cada canal conserva velocidad.
             rig.Rotate("RightShoulder",shoulderL.Step(shoulderLeft,.24f,dt));
             rig.Rotate("LeftShoulder",shoulderR.Step(shoulderRight,.24f,dt));
-            rig.Rotate("RightUpperArm",upperL.Step(upperArmLeft,.26f,dt));
-            rig.Rotate("LeftUpperArm",upperR.Step(upperArmRight,.26f,dt));
+            rig.Rotate("RightUpperArm",upperL.Step(Mathf.Lerp(Mathf.Lerp(upperArmLeft+upperInputL,-76+7*swing,wave),hugArm.x,hug),.26f,dt));
+            rig.Rotate("LeftUpperArm",upperR.Step(Mathf.Lerp(upperArmRight+upperInputR,-hugArm.x,hug),.26f,dt));
             rig.Rotate("RightLowerArm",al+cc*.3f);rig.Rotate("LeftLowerArm",ar+cc*.3f);
-            rig.Rotate("RightHand",wristL.Step(wristLeft,.16f,dt)-leftArm.velocity*.012f);
-            rig.Rotate("LeftHand",wristR.Step(wristRight,.16f,dt)-rightArm.velocity*.012f);
+            rig.Rotate("RightHand",wristL.Step(Mathf.Lerp(Mathf.Lerp(wristLeft+handInputL,-8+31*swing,wave),hugArm.z,hug),.16f,dt)-leftArm.velocity*.012f);
+            rig.Rotate("LeftHand",wristR.Step(Mathf.Lerp(wristRight+handInputR,-hugArm.z,hug),.16f,dt)-rightArm.velocity*.012f);
             // Piernas del cuerpo 3D (ARKit): se suman a la pose; al moverse, el pie deja de apoyarse solo.
             // Por convención del rig, negativo abre la pierna izquierda (del usuario) y positivo la derecha.
             float sensorThighL=0,sensorThighR=0,sensorKneeL=0,sensorKneeR=0;
-            if(tracking&&vision&&vision.legsLive){
+            if(!previewActive&&tracking&&vision&&vision.legsLive){
                 float sign=invertLegs?-1:1;
                 sensorThighL=-Mathf.Clamp(vision.bodyLegSpreadLeft-4,-20,60)*sign;sensorThighR=Mathf.Clamp(vision.bodyLegSpreadRight-4,-20,60)*sign;
                 sensorKneeL=Mathf.Clamp(vision.bodyKneeLeft-8,0,95)*sign;sensorKneeR=-Mathf.Clamp(vision.bodyKneeRight-8,0,95)*sign;
+            }
+            if(!previewActive&&motionLive){
+                if(motion[19]>0){sensorThighL=-motion[18];sensorKneeL=Mathf.Clamp(motion[16]-motion[17],0,90);}
+                if(motion[23]>0){sensorThighR=motion[22];sensorKneeR=-Mathf.Clamp(motion[20]-motion[21],0,90);}
             }
             rig.Rotate("RightUpperLeg",thighPoseL.Step(Mathf.Clamp(thighLeft+sensorThighL,-65,65),.30f,dt));
             rig.Rotate("LeftUpperLeg",thighPoseR.Step(Mathf.Clamp(thighRight+sensorThighR,-65,65),.30f,dt));
@@ -487,9 +611,9 @@ namespace Traigger {
                 PlantFoot(kneeL,null,footL,leftFootGoal,-1,supportL);PlantFoot(kneeR,null,footR,rightFootGoal,1,supportR);
             }
             // Guiar la mano cambia hombro y codo juntos y conserva la longitud de ambos segmentos.
-            if(guideHandLeft)TwoBoneIK.Solve(armRootL,elbowBoneL,handBoneL,rig.transform.TransformPoint(new Vector3(handXL.Step(handTargetLeft.x,.22f,dt),handYL.Step(handTargetLeft.y,.22f,dt),0)),-1);
+            if(guideHandLeft&&wave<=0&&hug<=0)TwoBoneIK.Solve(armRootL,elbowBoneL,handBoneL,rig.transform.TransformPoint(new Vector3(handXL.Step(handTargetLeft.x,.22f,dt),handYL.Step(handTargetLeft.y,.22f,dt),0)),-1);
             else if(handBoneL){var point=rig.transform.InverseTransformPoint(handBoneL.position);handXL.value=point.x;handYL.value=point.y;handXL.velocity=handYL.velocity=0;}
-            if(guideHandRight)TwoBoneIK.Solve(armRootR,elbowBoneR,handBoneR,rig.transform.TransformPoint(new Vector3(handXR.Step(handTargetRight.x,.22f,dt),handYR.Step(handTargetRight.y,.22f,dt),0)),1);
+            if(guideHandRight&&hug<=0)TwoBoneIK.Solve(armRootR,elbowBoneR,handBoneR,rig.transform.TransformPoint(new Vector3(handXR.Step(handTargetRight.x,.22f,dt),handYR.Step(handTargetRight.y,.22f,dt),0)),1);
             else if(handBoneR){var point=rig.transform.InverseTransformPoint(handBoneR.position);handXR.value=point.x;handYR.value=point.y;handXR.velocity=handYR.velocity=0;}
             // Respuesta secundaria al movimiento real de la cabeza; no osciladores independientes.
             float rollSpeed=Mathf.Clamp((rr-previousRoll)/dt,-100,100),yawSpeed=Mathf.Clamp((yy-previousYaw)/dt,-100,100);
@@ -540,20 +664,67 @@ namespace Traigger {
             rig.Rotate("Tail1",a1);rig.Rotate("Tail2",a2);rig.Rotate("Tail3",a3);
             // Pose final para otros cuerpos (skins 3D, Skin3DAvatar.cs). Brazos: positivo = levantarlo hacia fuera; solo la
             // pose y el seguimiento, sin el vaivén alterno al hablar ni el ruido orgánico (en 3D tiemblan y parecen el meme del 67).
-            Pose=new PoseState{roll=rr,yaw=yy,pitch=pp,chest=cc,hips=hh,armLeft=-(armLeft+visionArmL),armRight=armRight+visionArmR,mouth=jj,breathe=breathe,blinkLeft=ll,blinkRight=bb,smile=Mathf.Max(0,mouthShape),mouthShape=mouthShape};
+            gazeSmooth=Vector2.Lerp(gazeSmooth,new Vector2(Mathf.Clamp(gazeX,-1,1),Mathf.Clamp(gazeY,-1,1)),1-Mathf.Exp(-(capturedHead?40:18)*dt));
+            Pose=new PoseState{
+                expression=expressionFrame,look=gazeSmooth,separateEyes=gazeInput==0,liveEyes=(faceDemo||live)&&!(facialExpressions&&facialExpressions.manual),
+                useFrontBody=live&&deviceFace&&deviceFace.isActiveAndEnabled&&liveFrame==deviceFace.latest&&!bodyLive&&!visionLive,
+                roll=rr,yaw=yy,pitch=pp,chest=cc,hips=hh,armLeft=-Mathf.Lerp(armLeft+visionArmL,-72+19*swing,wave),armRight=armRight+visionArmR,mouth=jj,breathe=breathe,blinkLeft=ll,blinkRight=bb,smile=Mathf.Max(0,mouthShape),mouthShape=mouthShape};
             rig.Look(yy,pp);rig.Face(FaceDeform.Mouth,jj);rig.MouthShape(mouthShape);rig.Face(FaceDeform.BlinkLeft,ll);rig.Face(FaceDeform.BlinkRight,bb);
             if(!facialExpressions){facialExpressions=gameObject.GetComponent<FacialExpressionRig>()??gameObject.AddComponent<FacialExpressionRig>();facialExpressions.rig=rig;}
             facialExpressions.catSniff=sniff.amount;
             facialExpressions.Step(liveFrame,dt);
-            gazeSmooth=Vector2.Lerp(gazeSmooth,new Vector2(Mathf.Clamp(gazeX,-1,1),Mathf.Clamp(gazeY,-1,1)),1-Mathf.Exp(-18*dt));
             // La mirada pertenece al iris y a la pupila: el blanco y el contorno no se arrastran.
             if(leftEye)leftEye.localPosition=eyeL;if(rightEye)rightEye.localPosition=eyeR;
             if(!layeredEyes){layeredEyes=GetComponent<LayeredEyeRig>()??gameObject.AddComponent<LayeredEyeRig>();layeredEyes.rig=rig;}
-            layeredEyes.Step(liveFrame,gazeSmooth,dt);
+            layeredEyes.Step(gazeInput==0?liveFrame:null,gazeSmooth,dt);
             ApplyEmotion(-1);
         }
-        void OnDestroy(){cartilageR?.Dispose();cartilageL?.Dispose();body?.Dispose();}
-        void ResetBodyPose(){guideHandLeft=guideHandRight=false;shoulderLeft=shoulderRight=upperArmLeft=upperArmRight=wristLeft=wristRight=thighLeft=thighRight=ankleLeft=ankleRight=toesLeft=toesRight=0;}
+        void OnDestroy(){ReleaseFabrics();oscSocket?.Close();motionSocket?.Close();cartilageR?.Dispose();cartilageL?.Dispose();body?.Dispose();}
+        // Cada botón reproduce un gesto breve y vuelve al reposo.
+        float previewStart;
+        bool previewActive;
+        // El saludo es una capa: solo mezcla el brazo que saluda sobre el seguimiento. La cara, la voz, la cabeza,
+        // el otro brazo y las piernas siguen contigo, y al terminar el brazo vuelve a donde lo tengas.
+        float waveUntil=-1;
+        public float WaveAmount{get;private set;}
+        public float WaveTime{get;private set;}
+        void StartWave(){
+            if(previewActive)ResetBodyPose();
+            if(WaveAmount<=0)WaveTime=0;
+            hugUntil=-1;
+            waveUntil=Time.time+5;   // repetir el atajo lo alarga sin saltos
+        }
+        float waveEase;
+        void UpdateWave(float dt){
+            waveEase=Mathf.MoveTowards(waveEase,Time.time<waveUntil-.8f?1:0,dt/.8f);
+            WaveAmount=Mathf.SmoothStep(0,1,waveEase);
+            if(WaveAmount>0)WaveTime+=dt;
+        }
+        public bool ShowingPaws{get;private set;}
+        public float GestureTime=>Time.time-previewStart;
+        public bool barePaws;
+        [Range(0,1)]public float toeMotion;
+        void ShowPaws(){
+            StartPosePreview();ShowingPaws=true;
+        }
+        void StartPosePreview(){
+            ResetBodyPose();demo=false;
+            previewStart=Time.time;previewActive=true;
+        }
+        void UpdatePosePreview(){
+            if(!previewActive)return;
+            float seconds=Time.time-previewStart;
+            if(seconds>=5f){ResetBodyPose();return;}
+            if(ShowingPaws)return;
+            // Entrada y salida suaves para que el brazo no salte entre poses.
+            float amount=Mathf.SmoothStep(0,1,Mathf.Min(seconds,5f-seconds)/.8f);
+            // Dos pasos, alternando la pierna que se flexiona.
+            float stride=Mathf.Sin(seconds*Mathf.PI*2/1.5f)*amount;
+            thighLeft=-18*Mathf.Max(0,stride);thighRight=18*Mathf.Max(0,-stride);
+            legLeft=25*Mathf.Max(0,stride);legRight=-25*Mathf.Max(0,-stride);
+            ankleLeft=-12*Mathf.Max(0,stride);ankleRight=12*Mathf.Max(0,-stride);
+        }
+        void ResetBodyPose(){previewActive=ShowingPaws=false;waveUntil=hugUntil=-1;armLeft=armRight=legLeft=legRight=0;guideHandLeft=guideHandRight=false;shoulderLeft=shoulderRight=upperArmLeft=upperArmRight=wristLeft=wristRight=thighLeft=thighRight=ankleLeft=ankleRight=toesLeft=toesRight=0;}
         // Piezas rígidas: la pierna gira desde la rodilla, bajo el pantalón, para apuntar el pie a su apoyo.
         // El control manual de pierna reduce el peso del apoyo hasta liberarla por completo.
         void PlantFoot(Transform thigh,Transform knee,Transform foot,Vector3 goal,float bendSign,float weight){
@@ -565,8 +736,11 @@ namespace Traigger {
         static readonly string[] PanelTabs={"Inicio","Seguimiento","Cuerpo","Física","Ajustes","Cara","Cine"};
         int panelTab=-1;
         static readonly Rect TogglePanelRect=new Rect(12,12,90,44);
+        string motionHost="";
         void OnGUI(){
-            if(!Application.isEditor)return; // panel de depuración: solo en el editor
+            DrawMotion();
+            // En Windows y Android el panel integrado sustituye a la ventana SwiftUI.
+            if(!Application.isEditor&&Application.platform!=RuntimePlatform.WindowsPlayer&&Application.platform!=RuntimePlatform.Android)return;
             if(cleanOutput)return;
             // En iPhone/iPad el panel se escala según la densidad de pantalla y tiene un botón para mostrarlo.
             bool touchUI=Application.isMobilePlatform||Input.touchSupported||Application.platform==RuntimePlatform.VisionOS;
@@ -602,6 +776,15 @@ namespace Traigger {
             GUILayout.BeginVertical(GUILayout.Width(panelWidth-GUI.skin.box.padding.horizontal-GUI.skin.verticalScrollbar.fixedWidth-8));
             switch(panelTab){
             case 0: // Inicio
+                if(GUILayout.Button("Saludar · 5 s (W)"))StartWave();
+                if(GUILayout.Button("Abrazo (A)"))StartHug();
+                if(GUILayout.Button("Calibrar posición de la cara (K)"))KeyAction("k");
+                if(GUILayout.Button("Pasos · 5 s"))StartPosePreview();
+                if(FullRig){
+                    if(GUILayout.Button("Mostrar patitas y dedos"))ShowPaws();
+                    barePaws=GUILayout.Toggle(barePaws,"Sin zapatillas");
+                    toeMotion=Slider("Mover dedos de los pies",toeMotion,0,1);
+                }
                 GUILayout.Label("Expresiones");
                 for(int row=0;row<expressions.Length;row+=4){GUILayout.BeginHorizontal();
                     for(int i=row;i<Mathf.Min(row+4,expressions.Length);i++){
@@ -631,13 +814,46 @@ namespace Traigger {
                 else if(mic){GUILayout.Label("· Boca: "+mic.status);if(Application.platform==RuntimePlatform.IPhonePlayer){GUILayout.Label("· Frases: "+mic.speechStatus);if(mic.speechText.Length>0)GUILayout.Label("  «"+mic.speechText+"»"+(mic.wordEmotion!=null&&string.IsNullOrEmpty(mic.emotionCue)?" → "+mic.wordEmotion:""));if(!string.IsNullOrEmpty(mic.emotionCue))GUILayout.Label("· Sonido: "+mic.emotionCue+" → "+mic.wordEmotion);}}
                 if(deviceFace)GUILayout.Label("· Cámara frontal: "+deviceFace.status);
                 GUILayout.Space(6);
-                if(GUILayout.Button("Pose neutra")){head=turn=nod=lateral=mouth=smile=blinkLeft=blinkRight=armLeft=armRight=legLeft=legRight=torso=hips=neck=tail=earLeft=earRight=earMood=0;ResetBodyPose();demo=false;expressionIndex=-1;}
+                if(GUILayout.Button("Pose neutra")){tongueOverride=0;head=turn=nod=lateral=mouth=smile=blinkLeft=blinkRight=armLeft=armRight=legLeft=legRight=torso=hips=neck=tail=earLeft=earRight=earMood=0;ResetBodyPose();demo=false;expressionIndex=-1;}
                 if(manipulator&&GUILayout.Button("Restablecer posición y tamaño"))manipulator.ResetView();
                 // Personaje (en los dispositivos se elige en la interfaz nativa: Inicio → Personaje).
                 GUILayout.Space(8);GUILayout.Label("Personaje");
                 string currentCharacter=PlayerPrefs.GetString("traigger.character","");
                 foreach(var c in CharacterPack.List())
                     if(GUILayout.Toggle(currentCharacter==c.path,c.name+(string.IsNullOrEmpty(c.version)?"":" · "+c.version))&&currentCharacter!=c.path)LoadCharacter(c.path);
+                if(currentCharacter==""||KouShirt!=null)DrawFabrics();
+                if(KouShirt is KouClothing shirt){
+                    GUILayout.Label("Camiseta · color RGB");
+                    int rgb=0;
+                    for(int shift=16;shift>=0;shift-=8){
+                        GUILayout.Label(shift==16?"Rojo":shift==8?"Verde":"Azul");
+                        rgb|=Mathf.RoundToInt(GUILayout.HorizontalSlider((shirt.Tint>>shift)&255,0,255))<<shift;
+                    }
+                    if(rgb!=shirt.Tint)shirt.SetTint(rgb);
+                    if(GUILayout.Button("Azul original"))shirt.SetTint(0x4A80AD);
+                    GUILayout.BeginHorizontal();
+                    if(GUILayout.Button("Lisa"))shirt.Select("plain");
+                    if(GUILayout.Button("Huella"))shirt.Select("paw");
+                    if(shirt.HasImage && GUILayout.Button("Mi dibujo"))shirt.Select("custom");
+                    GUILayout.EndHorizontal();
+#if UNITY_EDITOR
+                    if(GUILayout.Button("Importar estampado…")){
+                        string path=UnityEditor.EditorUtility.OpenFilePanel("Estampado PNG o JPG","","png,jpg,jpeg");
+                        if(path.Length>0)shirt.Import(path);
+                    }
+#endif
+                    if(shirt.Error.Length>0)GUILayout.Label(shirt.Error);
+                    if(shirt.Design!="plain"){
+                        GUILayout.Label("Tamaño");
+                        float size=GUILayout.HorizontalSlider(shirt.Size,.5f,2f);
+                        GUILayout.Label("Altura");
+                        float height=GUILayout.HorizontalSlider(shirt.Height,-1,1);
+                        GUILayout.Label("Posición horizontal");
+                        float x=GUILayout.HorizontalSlider(shirt.Horizontal,-1,1);
+                        if(GUILayout.Button("Centrar"))x=height=0;
+                        if(size!=shirt.Size || height!=shirt.Height || x!=shirt.Horizontal)shirt.Fit(size,height,x);
+                    }
+                }
                 // Outfits de Traigger y sus opciones (cambiar reinicia el estudio).
                 if(currentCharacter.Length==0){
                     var outfits=Outfits.For("Traigger");
@@ -654,6 +870,20 @@ namespace Traigger {
                 if(StudioBootstrap.CharacterStatus.Length>0)GUILayout.Label(StudioBootstrap.CharacterStatus);
                 break;
             case 1: // Seguimiento
+                GUILayout.Label("Cara");
+                int selectedFace=GUILayout.SelectionGrid(faceInput,new[]{"Auto","Local","Red","Manual"},2);
+                if(selectedFace!=faceInput)SetInput("faceInput",selectedFace);
+                GUILayout.Label("Brazos");
+                int selectedArms=GUILayout.SelectionGrid(armInput,new[]{"Auto","Local","Red","Manual"},2);
+                if(selectedArms!=armInput)SetInput("armInput",selectedArms);
+                GUILayout.Label("Mirada");
+                int selectedEyes=GUILayout.SelectionGrid(gazeInput,new[]{"Auto","Cabeza","Manual","Red"},2);
+                if(selectedEyes!=gazeInput)SetInput("gazeInput",selectedEyes);
+                if(gazeInput==2){
+                    manualX=GUILayout.HorizontalSlider(manualX,-1,1);
+                    manualY=GUILayout.HorizontalSlider(manualY,-1,1);
+                    if(GUILayout.Button("Centrar mirada"))manualX=manualY=0;
+                }
                 if(vision){
                     GUILayout.Label("Vision Pro · "+vision.sensorStatus);
                     if(vision.immersive){
@@ -696,6 +926,14 @@ namespace Traigger {
                         if(battery!=saveBattery){saveBattery=battery;if(avatarCamera)avatarCamera.enabled=!saveBattery;}
                     }
                 }
+                GUILayout.Label(MotionInfo());
+                motionDebug=GUILayout.Toggle(motionDebug,"Mostrar esqueleto");
+                GUILayout.Label("IP del otro dispositivo · red de confianza sin cifrar");
+                motionHost=GUILayout.TextField(motionHost,15);
+                if(GUILayout.Button("Recibir movimiento"))MotionMode("receive",motionHost);
+                if(GUILayout.Button("Enviar movimiento"))MotionMode("send",motionHost);
+                if(GUILayout.Button("Enviar expresiones por OSC"))MotionMode("osc",motionHost);
+                if(GUILayout.Button("Desconectar"))MotionMode("local","");
                 GUILayout.Label(receiver?"Red (UDP): "+receiver.status:"Sin receptor de red");
                 break;
             case 2: // Cuerpo
@@ -725,8 +963,8 @@ namespace Traigger {
                 ankleLeft=Slider("Tobillo izquierdo",ankleLeft,-60,60);ankleRight=Slider("Tobillo derecho",ankleRight,-60,60);
                 toesLeft=Slider("Punta pie izquierdo",toesLeft,-35,35);toesRight=Slider("Punta pie derecho",toesRight,-35,35);
                 GUILayout.BeginHorizontal();
-                if(GUILayout.Button("Probar saludo")){ResetBodyPose();demo=false;upperArmLeft=-60;armLeft=-75;wristLeft=15;}
-                if(GUILayout.Button("Probar paso")){ResetBodyPose();demo=false;thighLeft=-18;legLeft=25;ankleLeft=-12;}
+                if(GUILayout.Button("Probar saludo")){StartWave();}
+                if(GUILayout.Button("Probar paso")){StartPosePreview();}
                 GUILayout.EndHorizontal();
                 break;
             case 3: // Física
@@ -767,6 +1005,11 @@ namespace Traigger {
                     bool mobile=Application.platform==RuntimePlatform.IPhonePlayer;
                     bool on=GUILayout.Toggle(virtualCamera.active,mobile?"Enviar al Mac como cámara «Traigger»":"Enviar a la cámara «Traigger»");
                     if(on!=virtualCamera.active){virtualCamera.active=on;PlayerPrefs.SetInt("traigger.virtualCamera",on?1:0);}
+                    if(VirtualCameraOutput.CanDetectUse){
+                        bool auto=GUILayout.Toggle(virtualCamera.automatic,"Solo cuando una app la usa (FaceTime, Photo Booth…)");
+                        if(auto!=virtualCamera.automatic){virtualCamera.automatic=auto;PlayerPrefs.SetInt("traigger.virtualCamera.auto",auto?1:0);}
+                        if(!virtualCamera.Installed&&GUILayout.Button("Instalar cámara «Traigger»"))virtualCamera.Install();
+                    }
                     GUILayout.Label("· "+virtualCamera.status);
                     GUILayout.Label((mobile?"El Mac necesita Traigger Camera instalada y estar en la misma Wi-Fi; no hace falta abrir nada allí. ":"")+"En la videollamada elige la cámara «Traigger». El fondo es el color de «Fondo» de abajo.");
                 }
@@ -794,11 +1037,12 @@ namespace Traigger {
         void DrawFaceControls(){
             if(!facialExpressions){GUILayout.Label("Preparando controles de cara…");return;}
             for(int row=0;row<FacePresets.Length;row+=2){GUILayout.BeginHorizontal();for(int i=row;i<Mathf.Min(row+2,FacePresets.Length);i++)if(GUILayout.Button(FacePresets[i]))facialExpressions.Preset(i);GUILayout.EndHorizontal();}
-            if(GUILayout.Button("Seguir mi cara · iPhone")){facialExpressions.manual=false;if(layeredEyes)layeredEyes.manual=false;tracking=true;}
+            if(GUILayout.Button("Seguir mi cara · iPhone")){tongueOverride=0;facialExpressions.manual=false;if(layeredEyes)layeredEyes.manual=false;tracking=true;}
             facialExpressions.manual=GUILayout.Toggle(facialExpressions.manual,"Controles manuales de cara");
             facialExpressions.intensity=Slider("Intensidad de las muecas",facialExpressions.intensity,0,1.5f);
             facialExpressions.noseExpressiveness=Slider("Expresividad de nariz",facialExpressions.noseExpressiveness,.3f,2.5f);
             facialExpressions.sniffMotion=GUILayout.Toggle(facialExpressions.sniffMotion,"Temblorcito de olfateo");
+            if(FullRig)tongueOverride=Slider("Lengua 3D · 0 sigue la cámara",tongueOverride,0,1);
             facialExpressions.tongueSize=Slider("Tamaño de lengua",facialExpressions.tongueSize,.75f,2);
             if(layeredEyes){
                 GUILayout.Label("Mirada · iris y pupilas");

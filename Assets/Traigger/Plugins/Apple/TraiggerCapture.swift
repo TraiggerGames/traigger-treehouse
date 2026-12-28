@@ -963,11 +963,12 @@ final class TraiggerHDMISender: @unchecked Sendable {
 }
 #endif
 
-#if os(iOS)
+#if os(iOS) || os(macOS)
 import Vision
 // Seguimiento de cara con Vision desde la cámara frontal, para cuando la capturadora ocupa las cámaras y Face ID
 // (ARKit) no puede funcionar. Da giro de cabeza, parpadeos, boca y sonrisa (menos detalle que Face ID) y los entrega
 // por el mismo camino que ARKit (TraiggerFaceTracking.mm), así que Unity no nota la diferencia.
+#if os(iOS)
 @_silgen_name("TraiggerFacePushExternal") func TraiggerFacePushExternal(_ values: UnsafePointer<Float>, _ count: Int32)
 @_silgen_name("TraiggerFaceSetExternal") func TraiggerFaceSetExternal(_ on: Int32)
 @_silgen_name("TraiggerFaceForegroundGrace") func TraiggerFaceForegroundGrace()
@@ -978,6 +979,7 @@ import Vision
 @_silgen_name("TraiggerFaceLocalProbe") func TraiggerFaceLocalProbe(_ active: Int32)
 @_silgen_name("TraiggerFaceCaptureConflict") func TraiggerFaceCaptureConflict() -> Int32
 @_silgen_name("TraiggerFaceResumeRequested") func TraiggerFaceResumeRequested() -> Int32
+#endif
 final class TraiggerVisionFace: @unchecked Sendable {
     static let shared = TraiggerVisionFace()
     var status = ""
@@ -1005,7 +1007,13 @@ final class TraiggerVisionFace: @unchecked Sendable {
     private var yaw = OneEuro(minCutoff: 0.6, beta: 0.03), pitch = OneEuro(minCutoff: 0.4, beta: 0.02), roll = OneEuro(minCutoff: 0.6, beta: 0.03)
     private var eyeL = OneEuro(minCutoff: 4, beta: 0.5), eyeR = OneEuro(minCutoff: 4, beta: 0.5)
     private var closedFramesL = 0, closedFramesR = 0
-    private var gazeX = OneEuro(minCutoff: 1.5, beta: 0.3), gazeY = OneEuro(minCutoff: 1.5, beta: 0.3)
+    private var gazeX = OneEuro(minCutoff: 0.7, beta: 0.08), gazeY = OneEuro(minCutoff: 0.7, beta: 0.08), gazeOut: [Float] = [0, 0], gazeAt = 0.0
+    // Párpados medidos: proporción alto/ancho de cada ojo en píxeles (con la cabeza enderezada) frente a la de tu ojo
+    // abierto, que se aprende sola (el valor alto que más se repite), con una referencia por ojo.
+    private var lidHistory: [[Double]] = [[], []]
+    private var earOpen = [0.0, 0.0], earSeen = [0, 0], lidFilter = [OneEuro(minCutoff: 8, beta: 2), OneEuro(minCutoff: 8, beta: 2)], lidSmooth: [Float] = [0, 0], lidAt = 0.0
+    private var lastMeasuredBlink = 0.0, measuredClosure: Float = 0
+    private var lidLog = 0.0
     private var nextBlink = 0.0, blinkStart = -1.0
     private func naturalBlink(_ t: Double) -> Float {
         if nextBlink == 0 { nextBlink = t + Double.random(in: 2...4) }
@@ -1072,8 +1080,81 @@ final class TraiggerVisionFace: @unchecked Sendable {
         // El parpadeo medido con la forma del ojo en esta cámara es poco fiable (espasmos, o los ojos cerrados todo el
         // rato): con Vision, Traigger parpadea de forma natural él solo, cada 3–5 s.
         _ = eye
-        let blink = naturalBlink(t)
-        v[4] = blink; v[5] = blink
+        // Párpados: alto/ancho de cada contorno de ojo en píxeles reales y con la cabeza enderezada. Vision pone las
+        // coordenadas en la caja de la cara; hay que llevarlas a la imagen para que el alto y el ancho sean comparables.
+        let imageW = Double(CVPixelBufferGetWidth(pixels)), imageH = Double(CVPixelBufferGetHeight(pixels))
+        let box = face.boundingBox
+        let angle = -rollDeg * .pi / 180   // des-giro: la inclinación de la cabeza no debe cerrar el ojo
+        func lidRatio(_ region: VNFaceLandmarkRegion2D?) -> (ratio: Double, x: Double)? {
+            guard let pts = region?.normalizedPoints, pts.count >= 6 else { return nil }
+            var xs = [Double](), ys = [Double]()
+            for p in pts {
+                let px = (Double(box.minX) + Double(p.x) * Double(box.width)) * imageW
+                let py = (Double(box.minY) + Double(p.y) * Double(box.height)) * imageH
+                xs.append(px * cos(angle) - py * sin(angle)); ys.append(px * sin(angle) + py * cos(angle))
+            }
+            let w = xs.max()! - xs.min()!, h = ys.max()! - ys.min()!
+            guard w > 4 else { return nil }
+            return (h / w, (pts.map { Double($0.x) }.reduce(0, +) / Double(pts.count) * Double(box.width) + Double(box.minX)) * imageW)
+        }
+        var lids: [Double?] = [nil, nil]   // 0 = ojo izquierdo del usuario, 1 = el derecho
+        if let a = lidRatio(marks.leftEye), let b = lidRatio(marks.rightEye) {
+            // Sin espejo, el ojo izquierdo del usuario es el que queda más a la derecha de la imagen.
+            let userLeft = a.x >= b.x ? a : b, userRight = a.x >= b.x ? b : a
+            lids = [userLeft.ratio, userRight.ratio]
+        }
+        var closures: [Float] = [0, 0]
+        var measured = false
+        for i in 0..<2 {
+            guard let ratio = lids[i] else { continue }
+            measured = true
+            // Referencia de ojo abierto: sube deprisa hacia lo más abierto que se ve y baja muy despacio (si te ríes o
+            // entrecierras, no se «acostumbra» a tener el ojo cerrado).
+            // Robusta: una lectura errónea suelta no puede inflar la referencia. Se usa el percentil 80 de los últimos ~5 s
+            // (con el ojo abierto casi todo el tiempo, es lo «abierto» de verdad) y se limita a lo que es posible en un ojo.
+            let sample = max(0.06, min(0.55, ratio))
+            lidHistory[i].append(sample); if lidHistory[i].count > 150 { lidHistory[i].removeFirst() }
+            let ordered = lidHistory[i].sorted()
+            earOpen[i] = max(0.2, min(0.38, ordered[Int(Double(ordered.count - 1) * 0.8)]))
+            earSeen[i] += 1
+            // Cierre: 0 con el ojo abierto, 1 cuando se ha reducido a ~45 % de la apertura habitual.
+            // Zona muerta: la medida oscila ±10 % aunque no muevas los ojos; solo cuenta lo que baja más de eso (12 %) y se
+            // llega a 1 con una bajada de ~57 %, que es un ojo cerrado de verdad.
+            let drop = 1 - ratio / max(0.05, earOpen[i])
+            let raw = max(0, min(1, (drop - 0.12) / 0.45))
+            closures[i] = Float(max(0, min(1, lidFilter[i](Double(raw), t))))
+        }
+        // Un párpado real cierra en ~60 ms y abre más despacio (~130 ms), con curva suave: así el parpadeo no «salta».
+        let lidDt = Float(max(0.001, min(0.2, t - lidAt))); lidAt = t
+        for i in 0..<2 {
+            let tau: Float = closures[i] > lidSmooth[i] ? 0.015 : 0.03   // casi sin retraso: el carácter del parpadeo lo pone ExpressiveFace (Unity)
+            lidSmooth[i] += (closures[i] - lidSmooth[i]) * (1 - exp(-lidDt / tau))
+            closures[i] = lidSmooth[i]
+        }
+        if measured && earSeen[0] > 15 && earSeen[1] > 15 {
+            // Un parpadeo es casi siempre de los dos ojos: se acercan un poco entre sí para quitar ruido, pero un guiño
+            // (uno cerrado y el otro bien abierto) se respeta.
+            let mean = (closures[0] + closures[1]) / 2
+            let couple: Float = abs(closures[0] - closures[1]) < 0.5 ? 0.35 : 0.0
+            closures = [closures[0] + (mean - closures[0]) * couple, closures[1] + (mean - closures[1]) * couple]
+            if max(closures[0], closures[1]) > 0.6 { lastMeasuredBlink = t }
+            measuredClosure = max(closures[0], closures[1])
+            if t - lidLog > 3 { lidLog = t; NSLog("Traigger: párpados: relación %.2f/%.2f (abierto %.2f/%.2f) → cierre %.2f/%.2f", lids[0] ?? 0, lids[1] ?? 0, earOpen[0], earOpen[1], closures[0], closures[1]) }
+        }
+        // Si en 8 s no se ha medido ni un parpadeo (poca luz, gafas, cámara lejana), parpadea de forma natural en vez de
+        // dejar la mirada fija.
+        // En el Mac, Unity reinterpreta estos párpados (ExpressiveFace) y pestañea solo si no hay medida; en el iPhone
+        // (captura USB sin Face ID) sigue el parpadeo natural de siempre.
+        let useMeasured = measured && earSeen[0] > 15
+        if lastMeasuredBlink == 0 { lastMeasuredBlink = t }
+        #if os(macOS)
+        v[4] = useMeasured ? closures[0] : 0
+        v[5] = useMeasured ? closures[1] : 0
+        #else
+        let natural = (useMeasured && t - lastMeasuredBlink < 8) ? Float(0) : naturalBlink(t)
+        v[4] = (useMeasured && t - lastMeasuredBlink < 8) ? closures[0] : natural
+        v[5] = (useMeasured && t - lastMeasuredBlink < 8) ? closures[1] : natural
+        #endif
         // Mirada: posición de cada pupila dentro de su ojo (−0,5 … 0,5), media de los dos ojos y suavizada.
         func pupil(_ eye: VNFaceLandmarkRegion2D?, _ pupil: VNFaceLandmarkRegion2D?) -> CGPoint? {
             guard let e = eye?.normalizedPoints, e.count > 2, let p = pupil?.normalizedPoints.first else { return nil }
@@ -1085,7 +1166,14 @@ final class TraiggerVisionFace: @unchecked Sendable {
         if !pupils.isEmpty {
             let px = gazeX(Double(pupils.map(\.x).reduce(0, +)) / Double(pupils.count), t)
             let py = gazeY(Double(pupils.map(\.y).reduce(0, +)) / Double(pupils.count), t)
-            let gx = Float(max(-1, min(1, px * 3))), gy = Float(max(-1, min(1, py * 3)))
+            // Zona muerta: la pupila «tiembla» unos píxeles aunque mires fijo. Lo que no pasa de ~0,03 se ignora y el resto se
+            // reparte con una curva suave, y luego un último alisado para que los ojos se deslicen en vez de saltar.
+            func dead(_ value: Double) -> Double { let m = max(0, abs(value) - 0.03); return value < 0 ? -m : m }
+            let gazeDt = Float(max(0.001, min(0.2, t - gazeAt))); gazeAt = t
+            let targetX = Float(max(-1, min(1, dead(px) * 3.2))), targetY = Float(max(-1, min(1, dead(py) * 3.2)))
+            let follow = 1 - exp(-gazeDt / 0.07)
+            gazeOut[0] += (targetX - gazeOut[0]) * follow; gazeOut[1] += (targetY - gazeOut[1]) * follow
+            let gx = gazeOut[0], gy = gazeOut[1]
             // Imagen sin espejo: el ojo izquierdo del usuario queda a la derecha. Hacia la izquierda de la imagen es
             // «hacia dentro» para el ojo izquierdo y «hacia fuera» para el derecho (mismos canales que ARKit).
             v[8] = max(0, -gx); v[9] = max(0, gx)     // ojo izquierdo: dentro / fuera
@@ -1115,7 +1203,7 @@ enum TraiggerHybridMapping {
         v[16] = 1
         let expressions = ["mouthFunnel", "mouthPucker", "browInnerUp", "browDownLeft", "browDownRight", "browOuterUpLeft", "browOuterUpRight", "eyeWideLeft", "eyeWideRight", "eyeSquintLeft", "eyeSquintRight", "cheekPuff", "cheekSquintLeft", "cheekSquintRight", "mouthFrownLeft", "mouthFrownRight", "mouthLeft", "mouthRight", "mouthPressLeft", "mouthPressRight", "noseSneerLeft", "noseSneerRight"]
         for (i, name) in expressions.enumerated() { v[i + 17] = max(0, min(1, c[name] ?? 0)) }
-        return v // 39 tongueOut no existe en este modelo.
+        return v // El canal 39 se completa al analizar el labio inferior.
     }
     // La mandíbula puede moverse muy poco al hablar. La abertura real de los labios
     // rescata esas vocales; mouthClose evita abrir sólo porque bajó la mandíbula con labios juntos.
@@ -1134,6 +1222,73 @@ enum TraiggerHybridMapping {
                 atan2(-up[0], up[1]) * degrees]
     }
 }
+// MediaPipe no devuelve tongueOut. Buscamos una zona rosada continua que sobrepase
+// el labio inferior. La separación de labios por sí sola nunca activa la lengua.
+struct TraiggerTongueEstimate {
+    private var since: Double?
+    private var last: Double = -1
+    private var filtered: Float = 0
+
+    mutating func update(_ score: Float, time: Double) -> Float {
+        let elapsed = time - last
+        if elapsed > 0.22 || elapsed < 0 { since = nil; filtered = 0 }
+        last = time
+        if score > 0.25 {
+            if since == nil { since = time }
+        } else { since = nil }
+        let stable = since.map { time - $0 >= 0.060 } ?? false
+        let target: Float = stable ? score : 0
+        filtered += (target - filtered) * Float(1 - exp(-min(0.1, max(0, elapsed)) / 0.055))
+        return filtered
+    }
+
+    // Los puntos se expresan en píxeles de la cámara, sin girar ni guardar imágenes.
+    static func score(_ buffer: CVPixelBuffer, left: SIMD2<Float>, right: SIMD2<Float>,
+                      lip: SIMD2<Float>, bottom: SIMD2<Float>, gain: Float) -> Float {
+        let axis = right - left
+        let width = hypot(axis.x, axis.y)
+        guard width >= 24, width.isFinite, CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA else { return 0 }
+        var down = SIMD2<Float>(-axis.y, axis.x)
+        let offset = bottom - lip
+        if offset.x * down.x + offset.y * down.y < 0 { down = -down }
+        guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return 0 }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let raw = CVPixelBufferGetBaseAddress(buffer) else { return 0 }
+        let bytes = raw.assumingMemoryBound(to: UInt8.self)
+        let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
+        let stride = CVPixelBufferGetBytesPerRow(buffer)
+        func pink(_ point: SIMD2<Float>) -> Float? {
+            guard point.x >= 0, point.x < Float(w), point.y >= 0, point.y < Float(h) else { return nil }
+            let index = Int(point.y) * stride + Int(point.x) * 4
+            let b = Float(bytes[index]), g = Float(bytes[index+1]), r = Float(bytes[index+2])
+            guard r > 38, r > g, r > b else { return 0 }
+            // Restar el amarillo de la piel y normalizar frente a cambios de iluminación.
+            return max(0, (r - g + 0.8 * (b - g)) / (r + g + b + 12))
+        }
+        // Comparar con la piel a ambos lados reduce el efecto de la luz cálida.
+        var reference: Float = 0
+        for sign: Float in [-1, 1] {
+            for y: Float in [0.07, 0.14, 0.21] {
+                guard let value = pink(bottom + axis * (sign * 0.35) + down * y) else { return 0 }
+                reference += value / 6
+            }
+        }
+        let threshold = reference + 0.067 / max(0.5, min(2, gain))
+        var rows = 0
+        for row in 0..<8 {
+            let origin = bottom + down * (0.025 + Float(row) * 0.032)
+            var hits = 0
+            for column in -4...4 {
+                guard let value = pink(origin + axis * (Float(column) * 0.04)) else { return 0 }
+                if value > threshold { hits += 1 }
+            }
+            if hits < 4 { break }
+            rows += 1
+        }
+        return rows >= 3 ? min(1, Float(rows) / 6) : 0
+    }
+}
+
 // Un único trabajo en vuelo: nunca acumular imágenes ni frenar los callbacks de la capturadora.
 // La profundidad no entra en este modelo. Se conserva ARKit para el modo sin HDMI.
 final class TraiggerHybridFace: @unchecked Sendable {
@@ -1163,6 +1318,8 @@ final class TraiggerHybridFace: @unchecked Sendable {
         }
     }
     #if canImport(MediaPipeTasksVision)
+    private var tongue = TraiggerTongueEstimate()
+    private var tongueGeneration = -1
     private var model: FaceLandmarker?
     private var lastTimestamp = 0
     private var mouthRevision = -1
@@ -1205,7 +1362,11 @@ final class TraiggerHybridFace: @unchecked Sendable {
                     let image = try MPImage(sampleBuffer: sample, orientation: .up)
                     let result = try self.model!.detect(videoFrame: image, timestampInMilliseconds: self.lastTimestamp)
                     let buffer = CMSampleBufferGetImageBuffer(sample)!
-                    let frame = self.convert(result, aspect: Float(CVPixelBufferGetHeight(buffer)) / Float(CVPixelBufferGetWidth(buffer)))
+                    if self.tongueGeneration != ticket {
+                        self.tongue = TraiggerTongueEstimate()
+                        self.tongueGeneration = ticket
+                    }
+                    let frame = self.convert(result, buffer: buffer, time: now, aspect: Float(CVPixelBufferGetHeight(buffer)) / Float(CVPixelBufferGetWidth(buffer)))
                     let elapsed = CACurrentMediaTime() - now
                     self.lock.withLock {
                         // Invalidar también el resultado de una inferencia que terminó después de cambiar de modo.
@@ -1232,9 +1393,9 @@ final class TraiggerHybridFace: @unchecked Sendable {
         #endif
     }
     #if canImport(MediaPipeTasksVision)
-    private func convert(_ result: FaceLandmarkerResult, aspect: Float) -> [Float] {
+    private func convert(_ result: FaceLandmarkerResult, buffer: CVPixelBuffer, time: Double, aspect: Float) -> [Float] {
         var v = [Float](repeating: 0, count: 40)
-        guard let face = result.faceBlendshapes.first, !result.faceLandmarks.isEmpty else { return v }
+        guard let face = result.faceBlendshapes.first, !result.faceLandmarks.isEmpty else { tongue = TraiggerTongueEstimate(); return v }
         let coefficients = Dictionary(face.categories.compactMap { category in category.categoryName.map { ($0, category.score) } }, uniquingKeysWith: { _, b in b })
         v = TraiggerHybridMapping.coefficients(coefficients)
         if let m = result.facialTransformationMatrixes.first, m.rows >= 3, m.columns >= 3 {
@@ -1273,7 +1434,17 @@ final class TraiggerHybridFace: @unchecked Sendable {
         let gaze = raw.enumerated().map { i, value in max(-1, min(1, (value - center[i]) * gain * (i < 2 ? xSign : ySign))) }
         v[9] = max(0, gaze[0]); v[8] = max(0, -gaze[0]); v[10] = max(0, gaze[1]); v[11] = max(0, -gaze[1])
         v[12] = max(0, gaze[2]); v[14] = max(0, -gaze[2]); v[13] = max(0, gaze[3]); v[15] = max(0, -gaze[3])
-        // El modelo estándar no mide lengua: conservar 39=0, sin inventar un tongueOut.
+        let enabled = defaults.object(forKey: "traigger.hybrid.tongue") as? Bool ?? true
+        var score: Float = 0
+        if enabled, points.count > 308, (aperture ?? 0) > mouthRest + 0.035 {
+            func pixel(_ i: Int) -> SIMD2<Float> {
+                SIMD2(points[i].x * Float(CVPixelBufferGetWidth(buffer)), points[i].y * Float(CVPixelBufferGetHeight(buffer)))
+            }
+            let sensitivity = Float(defaults.object(forKey: "traigger.hybrid.tongueGain") as? Double ?? 1)
+            score = TraiggerTongueEstimate.score(buffer, left: pixel(78), right: pixel(308),
+                lip: pixel(14), bottom: pixel(17), gain: sensitivity)
+        }
+        v[39] = tongue.update(score, time: time)
         return v
     }
     #endif

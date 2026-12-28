@@ -3,12 +3,13 @@ namespace Traigger.Editor {
     // Skins 3D (Resources/Skins3D): el modelo se importa con su piel pero sin animaciones ni materiales (Traigger mueve los huesos
     // con el seguimiento y pone su propio material, Skin3D.shader). Texturas a 2048 en iPhone/iPad/Vision Pro.
     public class Skin3DImport : AssetPostprocessor {
-        public override uint GetVersion()=>4; // subirlo vuelve a importar los modelos con los ajustes nuevos
+        public override uint GetVersion()=>6; // subirlo vuelve a importar los modelos con los ajustes nuevos
         bool Mine=>assetPath.Replace('\\','/').Contains("/Resources/Skins3D/");
         void OnPreprocessModel(){
             if(!Mine)return;var model=(ModelImporter)assetImporter;
             model.animationType=ModelImporterAnimationType.Generic;model.importAnimation=false;model.optimizeGameObjects=false; // Generic conserva la piel (con None la malla queda estática)
-            model.materialImportMode=ModelImporterMaterialImportMode.None;model.importBlendShapes=true;model.importBlendShapeNormals=ModelImporterNormals.None;
+            model.materialImportMode=assetPath.Contains("/Skins3D/Perridan")?ModelImporterMaterialImportMode.ImportStandard:ModelImporterMaterialImportMode.None; // Perridan trae varios materiales (cuerpo, ropa, pelo, ojos): se necesitan sus nombres para dar a cada uno su textura
+            model.importBlendShapes=true;model.importBlendShapeNormals=ModelImporterNormals.None;
             model.importCameras=false;model.importLights=false;model.isReadable=true; // para corregir pesos (cuello de la camiseta) al cargar
             model.optimizeMeshPolygons=true;model.optimizeMeshVertices=true;model.meshCompression=ModelImporterMeshCompression.Medium;
         }

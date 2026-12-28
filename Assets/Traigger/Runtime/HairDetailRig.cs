@@ -37,14 +37,15 @@ namespace Traigger {
     var r=rig.layers[i];var layer=new Layer{name=name,renderer=r,original=r.sharedMesh,originalMaterial=r.sharedMaterial,index=i};
     layer.material=new Material(r.sharedMaterial){name=name+" · pelo original por capas"};r.sharedMaterial=layer.material;
     bool atlas=r.sharedMaterial.mainTexture&&r.sharedMaterial.mainTexture.width==r.sharedMaterial.mainTexture.height;
-    var painted=Resources.Load<Texture2D>("Hair/"+(name=="FrontHair"?"FrontHairHD":atlas?"BackHairAtlasHD":"BackHairHD"));
+    // Los mechones pintados son del dibujo de Traigger: los demás personajes conservan su propio pelo.
+    var painted=StudioBootstrap.TraiggerHair?Resources.Load<Texture2D>("Hair/"+(name=="FrontHair"?"FrontHairHD":atlas?"BackHairAtlasHD":"BackHairHD")):null;
     if(painted){layer.material.mainTexture=painted;layer.material.SetFloat("_HeadShadeStrength",0);}
     layer.material.SetFloat("_HairSharpness",0);layer.material.SetFloat("_HairGradient",0);
     if(name=="FrontHair"){
      layer.copy=Subdivide(layer.original);var second=Subdivide(layer.copy);Remove(layer.copy);layer.copy=second;
      layer.copy.name=layer.original.name+" · raíces comunes";
      var strandShader=Shader.Find("Traigger/HairStrand");
-     if(strandShader){layer.material.shader=strandShader;layer.material.SetTexture("_HairSource",painted);layer.material.SetVector("_AtlasRect",new Vector4(0,0,1,1));}
+     if(strandShader&&painted){layer.material.shader=strandShader;layer.material.SetTexture("_HairSource",painted);layer.material.SetVector("_AtlasRect",new Vector4(0,0,1,1));}
      // Un renderer nuevo evita reutilizar el buffer de skinning de la malla pequeña original.
      // Unity 6.5 conserva ese buffer en algunos cambios de malla en el mismo renderer.
      var capObject=new GameObject("FrontHair · raíces y costuras");capObject.transform.SetParent(r.transform.parent,false);
@@ -54,7 +55,7 @@ namespace Traigger {
      layer.originalRenderer=r;layer.originalEnabled=r.enabled;r.enabled=false;rig.layers[i]=cap;layer.renderer=cap;r=cap;
      // La superficie continua comparte TODOS los correctivos de las piezas: nunca es una
      // copia estática. Mantiene opacas las uniones y conserva el antialias original exterior.
-     var seamBacking=Resources.Load<Texture2D>("Hair/FrontHairBaseHD");
+     var seamBacking=painted?Resources.Load<Texture2D>("Hair/FrontHairBaseHD"):null;
      if(painted&&seamBacking&&CreateStrands(layer))layer.material.mainTexture=seamBacking;
      // Asignar una sola vez, después de añadir todos los canales: Unity cachea el formato de skinning.
      r.sharedMesh=layer.copy;r.localBounds=layer.copy.bounds;

@@ -22,6 +22,7 @@ namespace Traigger {
         [Tooltip("Retira los laterales de la malla (ancho normalizado, alto mínimo y máximo) para que una pieza aparte, p. ej. la manga, los sustituya.")] public Vector3 sideCutout;
         public int order;
         public FaceDeform face;
+        [Tooltip("Ojos: centro y radios del iris y de la pupila dentro de la pieza (0–1). Sin iris, la mirada no se mueve.")] public Vector4 iris,pupil;
     }
     [CreateAssetMenu(menuName="Traigger/Rig Definition")]
     public class RigDefinition : ScriptableObject {

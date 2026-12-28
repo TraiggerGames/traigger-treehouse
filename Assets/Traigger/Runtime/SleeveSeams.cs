@@ -156,18 +156,44 @@ namespace Traigger {
         }
         // La tela lejos de la sisa mantiene volumen. Se conservan pesos del codo, muñeca y muelles.
         // Sólo se redistribuye la influencia de hombro a brazo en el entorno de la manga.
-        static Mesh ConcentrateRoot(SkinnedMeshRenderer renderer,string side,float inner,float outer){
-            int upper=Array.FindIndex(renderer.bones,b=>b&&b.name==side+"UpperArm");if(upper<0)throw new ArgumentException("Sin brazo superior");
+        // El brazo y la manga giran juntos desde el pivote. El hombro ya mueve
+        // la cadena entera. Mezclarlo otra vez aquí plegaba la piel al saludar.
+        readonly Dictionary<SkinnedMeshRenderer,Mesh> originals=new Dictionary<SkinnedMeshRenderer,Mesh>();
+        readonly List<Mesh> temporary=new List<Mesh>();
+        void Start(){if(Application.isPlaying)PrepareShoulders();}
+        void OnDestroy(){RestoreShoulders();}
+        public void PrepareShoulders(){
+            if(originals.Count!=0)return;
+            for(int i=0;i<fronts.Length;i++){
+                string side=fronts[i].name.EndsWith("Left")?"Right":"Left";
+                foreach(var part in new[]{fronts[i],arms[i]}){
+                    originals[part]=part.sharedMesh;
+                    part.sharedMesh=ConcentrateRoot(part,side,0,0,true);
+                    temporary.Add(part.sharedMesh);
+                }
+                originals[linings[i]]=linings[i].sharedMesh;
+                linings[i].sharedMesh=fronts[i].sharedMesh;
+            }
+        }
+        public void RestoreShoulders(){
+            foreach(var pair in originals)if(pair.Key)pair.Key.sharedMesh=pair.Value;
+            foreach(var mesh in temporary)if(Application.isPlaying)Destroy(mesh);else DestroyImmediate(mesh);
+            originals.Clear();temporary.Clear();
+        }
+        static Mesh ConcentrateRoot(SkinnedMeshRenderer renderer,string side,float inner,float outer,bool rigid=false){
+            var bones=renderer.bones;int upper=Array.FindIndex(bones,b=>b&&b.name==side+"UpperArm");if(upper<0)throw new ArgumentException("Sin brazo superior");
             var original=renderer.sharedMesh;var mesh=Instantiate(original);mesh.name=original.name+"_seamRoot";
             Vector3 pivot=original.bindposes[upper].inverse.MultiplyPoint3x4(Vector3.zero);
             var vertices=mesh.vertices;var weights=mesh.boneWeights;
             for(int i=0;i<weights.Length;i++){
+                // El antebrazo conserva la flexión del codo y se solapa con el brazo.
+                if(rigid){weights[i]=new BoneWeight{boneIndex0=upper,weight0=1};continue;}
                 float transfer=Mathf.SmoothStep(0,1,Mathf.InverseLerp(inner,outer,Vector3.Distance(vertices[i],pivot)));
                 var w=weights[i];var ids=new[]{w.boneIndex0,w.boneIndex1,w.boneIndex2,w.boneIndex3};var values=new[]{w.weight0,w.weight1,w.weight2,w.weight3};
                 var merged=new Dictionary<int,float>();
                 void Add(int id,float value){if(value<=0)return;merged.TryGetValue(id,out float old);merged[id]=old+value;}
                 for(int j=0;j<4;j++){
-                    int id=ids[j];string name=id<renderer.bones.Length&&renderer.bones[id]?renderer.bones[id].name:"";
+                    int id=ids[j];string name=id<bones.Length&&bones[id]?bones[id].name:"";
                     bool shoulder=name==side+"Shoulder"||name.StartsWith(side+"ShoulderBlend");
                     float move=shoulder?values[j]*transfer:0;Add(id,values[j]-move);Add(upper,move);
                 }

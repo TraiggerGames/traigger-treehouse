@@ -24,6 +24,7 @@ namespace Traigger {
             public string tint="#FFFFFF";
             public float topCenterExtension,cheekSpread;
             public float[] bottomCenterCutout={0,0},sideCutout={0,0,0};
+            public float[] iris,pupil;            // ojos: centro y radios (0–1 dentro de la pieza), para que muevan la mirada
         }
         [Serializable]public class Info{
             public int format=Format;
@@ -36,11 +37,33 @@ namespace Traigger {
 
         public static string Folder=>Path.Combine(Application.persistentDataPath,"Personajes");
 
+        // Paquetes incluidos en la app (Resources/Characters/<id>.bytes): se guardan como «incluido:<id>» porque la
+        // ruta de la carpeta cambia entre aparatos y al actualizar. Se descomprimen la primera vez que hacen falta.
+        public const string BuiltInPrefix="incluido:",Generic=BuiltInPrefix+"DonCarton";
+        static readonly HashSet<string> unpacked=new();
+        static string Unpack(string id){
+            var folder=Path.Combine(Application.temporaryCachePath,"PersonajesIncluidos",id);
+            if(unpacked.Contains(id)&&File.Exists(Path.Combine(folder,"character.json")))return folder;
+            var data=Resources.Load<TextAsset>("Characters/"+id);
+            if(!data)throw new FileNotFoundException("Falta el personaje incluido "+id);
+            Directory.CreateDirectory(folder);
+            using(var zip=new System.IO.Compression.ZipArchive(new MemoryStream(data.bytes),System.IO.Compression.ZipArchiveMode.Read))
+                foreach(var entry in zip.Entries){
+                    if(entry.Name.Length==0)continue;
+                    using var input=entry.Open();using var output=File.Create(Path.Combine(folder,entry.Name));input.CopyTo(output);
+                }
+            Resources.UnloadAsset(data);unpacked.Add(id);
+            return folder;
+        }
+
         // Personajes instalados (cada uno en su carpeta con character.json).
         public static List<Installed> List(){
-            var list=new List<Installed>{new Installed{path="",name="Traigger",author="Traigger",version="original",license="Todos los derechos reservados (LICENSE-ART.md)",builtIn=true}};
-            // Skins 3D incluidos (Resources/Skins3D), experimentales.
-            foreach(var skin in Skin3DAvatar.Available)list.Add(new Installed{path=Skin3DAvatar.Prefix+skin.id,name=skin.name,author="Traigger",version="3D experimental",license="Todos los derechos reservados (LICENSE-ART.md)",builtIn=true});
+            var list=new List<Installed>();
+            if(StudioBootstrap.HasTraigger)list.Add(new Installed{path="",name="Traigger",author="Traigger",version="original",license="Todos los derechos reservados (LICENSE-ART.md)",builtIn=true});
+            try{list.Add(new Installed{path=Generic,name="Don Cartón (genérico)",author="Traigger Treehouse",version="1.0",license="CC0 1.0 (dominio público)",preview=Path.Combine(Unpack("DonCarton"),"preview.png"),builtIn=true});}
+            catch(Exception e){Debug.LogWarning("Traigger: "+e.Message);}
+            // Skins 3D incluidos (Resources/Skins3D), experimentales. Solo los que estén en esta copia del proyecto.
+            foreach(var skin in Skin3DAvatar.Available)if(Skin3DAvatar.Installed(skin.id))list.Add(new Installed{path=Skin3DAvatar.Prefix+skin.id,name=skin.name,author=skin.id==Skin3DAvatar.GenericId?"Traigger Treehouse":skin.id.StartsWith("Perridan")?"Kou":"Traigger",version="3D experimental",license=skin.id==Skin3DAvatar.GenericId?"CC0 1.0 (dominio público)":skin.id.StartsWith("Perridan")?"Todos los derechos reservados (Kou)":"Todos los derechos reservados (LICENSE-ART.md)",builtIn=true});
             if(!Directory.Exists(Folder))return list;
             foreach(var dir in Directory.GetDirectories(Folder)){
                 var json=Path.Combine(dir,"character.json");if(!File.Exists(json))continue;
@@ -55,6 +78,7 @@ namespace Traigger {
 
         // Lee un paquete y crea su receta en memoria. Lanza una excepción con un mensaje claro si algo falla.
         public static RigDefinition Load(string folder,out Info info){
+            if(folder.StartsWith(BuiltInPrefix))folder=Unpack(folder.Substring(BuiltInPrefix.Length));
             var json=Path.Combine(folder,"character.json");
             if(!File.Exists(json))throw new FileNotFoundException("Falta character.json en el paquete");
             info=JsonUtility.FromJson<Info>(File.ReadAllText(json));
@@ -82,7 +106,7 @@ namespace Traigger {
                     columns=Mathf.Clamp(l.columns,2,40),rows=Mathf.Clamp(l.rows,2,40),bones=l.bones,falloff=l.falloff,order=l.order,
                     face=Enum.TryParse<FaceDeform>(l.face,out var face)?face:FaceDeform.None,
                     topCenterExtension=l.topCenterExtension,cheekSpread=l.cheekSpread,
-                    bottomCenterCutout=V2(l.bottomCenterCutout),sideCutout=V3(l.sideCutout)});
+                    bottomCenterCutout=V2(l.bottomCenterCutout),sideCutout=V3(l.sideCutout),iris=V4(l.iris),pupil=V4(l.pupil)});
             }
             definition.layers=layers.ToArray();
             AutoRig.Validate(definition);
@@ -103,7 +127,8 @@ namespace Traigger {
                 layers.Add(new Layer{name=l.name,texture=l.texture?written[l.texture]:"",uv=F(l.uvRect),rect=F(l.rect),columns=l.columns,rows=l.rows,bones=l.bones,
                     falloff=l.falloff,order=l.order,face=l.face.ToString(),tint="#"+ColorUtility.ToHtmlStringRGBA(l.tint),
                     topCenterExtension=l.topCenterExtension,cheekSpread=l.cheekSpread,bottomCenterCutout=new[]{l.bottomCenterCutout.x,l.bottomCenterCutout.y},
-                    sideCutout=new[]{l.sideCutout.x,l.sideCutout.y,l.sideCutout.z}});
+                    sideCutout=new[]{l.sideCutout.x,l.sideCutout.y,l.sideCutout.z},
+                    iris=l.iris.z>0?new[]{l.iris.x,l.iris.y,l.iris.z,l.iris.w}:null,pupil=l.pupil.z>0?new[]{l.pupil.x,l.pupil.y,l.pupil.z,l.pupil.w}:null});
             }
             info.layers=layers.ToArray();
             File.WriteAllText(Path.Combine(folder,"character.json"),JsonUtility.ToJson(info,true));
@@ -112,6 +137,7 @@ namespace Traigger {
         static Rect R(float[] v,Rect fallback)=>v!=null&&v.Length==4?new Rect(v[0],v[1],v[2],v[3]):fallback;
         static Vector2 V2(float[] v)=>v!=null&&v.Length>=2?new Vector2(v[0],v[1]):Vector2.zero;
         static Vector3 V3(float[] v)=>v!=null&&v.Length>=3?new Vector3(v[0],v[1],v[2]):Vector3.zero;
+        static Vector4 V4(float[] v)=>v!=null&&v.Length>=4?new Vector4(v[0],v[1],v[2],v[3]):Vector4.zero;
         static float[] F(Rect r)=>new[]{r.x,r.y,r.width,r.height};
         static string Safe(string s){foreach(var c in Path.GetInvalidFileNameChars())s=s.Replace(c,'-');return string.IsNullOrEmpty(s)?"pieza":s;}
     }

@@ -9,6 +9,8 @@ final class TraiggerVoiceIOS: @unchecked Sendable {
     static let shared = TraiggerVoiceIOS()
     private let engine = AVAudioEngine()
     private let lock = NSLock()
+    // Si iOS interrumpe el audio, no reutilizar la última sílaba indefinidamente.
+    private var lastAudio = -1.0
     private var features: (Float, Float, Float, Float) = (0, 0, 0, 0)
     private var messages: [String] = []
     private var started = false
@@ -41,7 +43,7 @@ final class TraiggerVoiceIOS: @unchecked Sendable {
         DispatchQueue.main.async {
             guard self.started else { return }
             self.started = false
-            self.engine.inputNode.removeTap(onBus: 0); self.engine.stop()
+            self.engine.inputNode.removeTap(onBus: 0); self.engine.stop(); self.usbSilence()
         }
     }
 
@@ -85,7 +87,7 @@ final class TraiggerVoiceIOS: @unchecked Sendable {
         let count = Float(max(n, 1))
         let rms = sqrt(sum / count)
         let f0 = rms > 0.003 ? pitch() : 0
-        lock.lock(); features = (rms, Float(crossings) / count, sum > 0 ? low / sum : 0, f0); lock.unlock()
+        lock.lock(); lastAudio = ProcessInfo.processInfo.systemUptime; features = (rms, Float(crossings) / count, sum > 0 ? low / sum : 0, f0); lock.unlock()
     }
 
     // Tono (Hz) por autocorrelación sobre los últimos ~43 ms reducidos a 12 kHz. 0 = sin tono.
@@ -112,7 +114,13 @@ final class TraiggerVoiceIOS: @unchecked Sendable {
     }
 
     func read(_ out: UnsafeMutablePointer<Float>) {
-        lock.lock(); out[0] = features.0; out[1] = features.1; out[2] = features.2; out[3] = features.3; lock.unlock()
+        lock.lock()
+        defer { lock.unlock() }
+        let fresh = ProcessInfo.processInfo.systemUptime - lastAudio < 0.12
+        out[0] = fresh ? features.0 : 0
+        out[1] = fresh ? features.1 : 0
+        out[2] = fresh ? features.2 : 0
+        out[3] = fresh ? features.3 : 0
     }
     func poll() -> String? {
         lock.lock(); defer { lock.unlock() }

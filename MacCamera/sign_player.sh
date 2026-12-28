@@ -56,6 +56,27 @@ xcodebuild -project "$WORK/Profile.xcodeproj" -scheme Profile -configuration Deb
 PROFILE=$(find "$WORK/dd" -name embedded.provisionprofile | head -1)
 [ -n "$PROFILE" ] || { echo "Xcode no creó el perfil de aprovisionamiento"; exit 1; }
 cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
+# Unity puede copiar los enlaces del framework como carpetas completas.
+# Sólo sustituir duplicados idénticos dentro de la app generada.
+VLC="$APP/Contents/PlugIns/TraiggerMoviePlayer.bundle/Contents/Frameworks/VLCKit.framework"
+if [ -d "$VLC/Versions/A" ]; then
+    for part in Headers Modules PrivateHeaders Resources VLCKit Versions/Current; do
+        file="$VLC/$part"
+        [ -L "$file" ] && continue
+        target="Versions/Current/$part"
+        original="$VLC/Versions/A/$part"
+        if [ "$part" = Versions/Current ]; then
+            target=A
+            original="$VLC/Versions/A"
+        fi
+        if [ -e "$file" ]; then
+            diff -qr "$original" "$file" || exit 1
+            rm -rf "$file"
+        fi
+        ln -s "$target" "$file"
+    done
+    codesign --force --sign "$IDENTITY" "$VLC"
+fi
 # Por dentro primero (plugins, librerías y Traigger Control), luego la app con los permisos.
 find "$APP/Contents/Frameworks" "$APP/Contents/PlugIns" -maxdepth 1 \( -name "*.dylib" -o -name "*.bundle" \) -exec codesign --force --sign "$IDENTITY" {} \;
 [ -d "$APP/Contents/Helpers/Traigger Control.app" ] && codesign --force --sign "$IDENTITY" "$APP/Contents/Helpers/Traigger Control.app"

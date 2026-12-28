@@ -17,7 +17,7 @@ namespace Traigger.Editor {
                     foreach(var r in avatar.layers)if(r.sharedMesh.name.EndsWith(" · facial runtime")){var source=Array.Find(saved.layers,x=>x.name==r.name);if(source)r.sharedMesh=source.sharedMesh;}
                 }finally{UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(preview);}
             }
-            var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsSortMode.None),c=>c.name=="Avatar Camera");
+            var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(),c=>c.name=="Avatar Camera");
             var position=camera.transform.position;float size=camera.orthographicSize;
             var materials=Array.ConvertAll(avatar.layers,r=>r.sharedMaterial);
             var meshes=Array.ConvertAll(avatar.layers,r=>r.sharedMesh);var report=new System.Text.StringBuilder();

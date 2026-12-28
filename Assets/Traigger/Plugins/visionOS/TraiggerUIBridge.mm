@@ -30,8 +30,17 @@ extern "C" void TraiggerUIPushState(const char *json) {
 // la usan Traigger «libre» y la ventana para compartir (TraiggerShare.swift).
 #import <CoreGraphics/CoreGraphics.h>
 static CGRect smoothedCrop;
+static bool keepStage = false;
+extern "C" void TraiggerKeepStage(int on) { keepStage = on != 0; }
 extern "C" void TraiggerAvatarOverlayFrame(const uint8_t *pixels, int width, int height) {
     if (!pixels || width <= 0 || height <= 0) return;
+    // Las coordenadas de recorte anteriores ya no sirven al cambiar la resolución.
+    static int lastWidth = 0, lastHeight = 0;
+    if (lastWidth != width || lastHeight != height) {
+        smoothedCrop = CGRectZero;
+        lastWidth = width;
+        lastHeight = height;
+    }
     // Silueta: zona con alfa, muestreada cada 4 píxeles.
     int minX = width, minY = height, maxX = -1, maxY = -1;
     for (int y = 0; y < height; y += 4) {
@@ -42,7 +51,8 @@ extern "C" void TraiggerAvatarOverlayFrame(const uint8_t *pixels, int width, int
     int margin = MAX(width, height) / 40;
     CGRect crop = CGRectMake(MAX(0, minX - margin), MAX(0, minY - margin), 0, 0);
     crop.size.width = MIN(width, maxX + margin + 4) - crop.origin.x; crop.size.height = MIN(height, maxY + margin + 4) - crop.origin.y;
-    if (CGRectIsEmpty(smoothedCrop) || !CGRectIntersectsRect(smoothedCrop, crop)) smoothedCrop = crop;
+    if (keepStage) smoothedCrop = CGRectMake(0, 0, width, height);
+    else if (CGRectIsEmpty(smoothedCrop) || !CGRectIntersectsRect(smoothedCrop, crop)) smoothedCrop = crop;
     else {
         // Crece al instante y encoge despacio: el encuadre no da saltos con cada gesto.
         CGRect grown = CGRectUnion(smoothedCrop, crop);
@@ -62,7 +72,7 @@ extern "C" void TraiggerAvatarOverlayFrame(const uint8_t *pixels, int width, int
     }
     CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGImageRef image = CGImageCreate(cw, ch, 8, 32, (size_t)cw * 4, space, kCGBitmapByteOrderDefault | kCGImageAlphaLast, provider, NULL, false, kCGRenderingIntentDefault);
+    CGImageRef image = CGImageCreate(cw, ch, 8, 32, (size_t)cw * 4, space, kCGBitmapByteOrderDefault | kCGImageAlphaLast, provider, NULL, true, kCGRenderingIntentDefault);
     CGColorSpaceRelease(space); CGDataProviderRelease(provider);
     if (!image) return;
     id object = (__bridge_transfer id)image;

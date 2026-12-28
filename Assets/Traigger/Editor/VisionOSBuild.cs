@@ -38,7 +38,7 @@ namespace Traigger.Editor {
             UnityEditor.SceneManagement.EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo();
             UnityEditor.SceneManagement.EditorSceneManager.OpenScene(IOSBuild.Scene);
             Signing.Apply();
-            RepairScene.Repair();
+            RepairScene.Repair();RepairScene.VerifyMeshData();
             var report=BuildPipeline.BuildPlayer(new BuildPlayerOptions{scenes=new[]{IOSBuild.Scene},locationPathName=Output,target=BuildTarget.VisionOS,targetGroup=BuildTargetGroup.VisionOS,options=BuildOptions.None});
             if(report.summary.result!=BuildResult.Succeeded)throw new Exception("Compilación visionOS fallida: "+report.summary.totalErrors+" errores");
             IntegrateHost(Path.GetFullPath(Output));

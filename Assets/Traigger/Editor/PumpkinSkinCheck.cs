@@ -85,7 +85,7 @@ namespace Traigger.Editor {
 
         static void Save(Camera cam, RenderTexture target, string path) {
             var bakedObjects = new System.Collections.Generic.List<GameObject>();
-            var originals = UnityEngine.Object.FindObjectsByType<SkinnedMeshRenderer>(FindObjectsSortMode.None)
+            var originals = UnityEngine.Object.FindObjectsByType<SkinnedMeshRenderer>()
                 .Where(r => r.gameObject.layer == 31).ToArray();
             try {
                 foreach (var skinned in originals) {

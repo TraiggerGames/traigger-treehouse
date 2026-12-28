@@ -23,7 +23,7 @@ namespace Traigger.Editor {
     if(Application.isPlaying&&GUILayout.Button("Recibir Vision Pro por la red local · UDP 49984")){var receiver=input.GetComponent<MotionRelayReceiver>();if(!receiver)receiver=input.gameObject.AddComponent<MotionRelayReceiver>();receiver.target=input;}
     var r=input.GetComponent<MotionRelayReceiver>();if(r)EditorGUILayout.LabelField(r.status);
    }
-   foreach(var hand in Object.FindObjectsByType<FingerPoseRig>(FindObjectsSortMode.None)){
+   foreach(var hand in Object.FindObjectsByType<FingerPoseRig>()){
     EditorGUILayout.LabelField(hand.leftHuman?"Mano izquierda":"Mano derecha",EditorStyles.boldLabel);hand.experimentalDeformation=EditorGUILayout.Toggle("Dedos experimentales",hand.experimentalDeformation);hand.manual=EditorGUILayout.Toggle("Control manual",hand.manual);
     EditorGUILayout.HelpBox("El cierre todavía puede abrir cortes en el dibujo. Desactivado conserva la mano original. No es un puño terminado.",MessageType.Warning);
     string[] names={"Pulgar","Índice","Medio","Exterior"};for(int f=0;f<4;f++)hand.controls[f]=EditorGUILayout.Slider(names[f],hand.controls[f],0,1);

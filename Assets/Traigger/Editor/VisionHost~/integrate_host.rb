@@ -46,6 +46,9 @@ File.write(File.join(host_folder, 'Info.plist'), <<~PLIST)
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>#{version}</string>
     <key>CFBundleVersion</key><string>#{build}</string>
+    <key>GCSupportedGameControllers</key><array><dict><key>ProfileName</key><string>SpatialGamepad</string></dict></array>
+    <key>NSAccessoryTrackingUsageDescription</key><string>Los mandos espaciales permiten mover las manos del avatar.</string>
+    <key>NSWorldSensingUsageDescription</key><string>La posición de los mandos permite calcular la postura de los brazos.</string>
     <key>NSHandsTrackingUsageDescription</key><string>Tus manos mueven los brazos de Traigger.</string>
     <key>NSLocalNetworkUsageDescription</key><string>Recibe el cuerpo desde un iPhone o iPad y, si configuras un Mac, envía allí los movimientos de Traigger por tu red local.</string>
     <key>NSBonjourServices</key><array><string>_traigger-sensor._udp</string><string>_traigger-hdmi._tcp</string><string>_traigger-hdmiu._udp</string><string>_smb._tcp</string></array>
@@ -99,12 +102,17 @@ end
 data_ref = project.files.find { |file| file.path == 'Data' }
 abort 'Missing Unity Data folder reference' unless data_ref
 host.resources_build_phase.add_file_reference(data_ref)
+# El visor ejecuta NativeHost. Debe compartir el catálogo de iconos generado por Unity.
+icons = project.files.find { |file| file.path.to_s.end_with?('Images.xcassets') }
+abort 'Falta el catálogo de iconos de visionOS' unless icons
+host.resources_build_phase.add_file_reference(icons)
 # The Unity Editor exporter places USDA models beside the Xcode project.
 # A folder reference preserves the VisionModels subdirectory in the app.
 host.build_configurations.each do |config|
   settings = config.build_settings
   unity_config = unity_app.build_configurations.find { |candidate| candidate.name == config.name }
   unity_settings = unity_config&.build_settings || {}
+  settings['ASSETCATALOG_COMPILER_APPICON_NAME'] = 'AppIcon'
   settings['SDKROOT'] = 'xros'
   settings['SUPPORTED_PLATFORMS'] = 'xros xrsimulator'
   settings['TARGETED_DEVICE_FAMILY'] = '7'

@@ -1,5 +1,8 @@
 Shader "Traigger/UnlitAlpha" {
- Properties { _MainTex ("Layer",2D)="white"{} _Color("Tint",Color)=(1,1,1,1) _Volume("Soft volume",Range(0,0.6))=0 _LayerRect("UV region",Vector)=(0,0,1,1) _VertexAlpha("Use vertex alpha",Float)=0
+ Properties {
+        _FabricTex ("Tejido", 2D) = "white" {}
+        _FabricFit ("Tamaño y posición de la tela", Vector) = (0,0,0,0)
+         _MainTex ("Layer",2D)="white"{} _Color("Tint",Color)=(1,1,1,1) _Recolor("Ropa: color nuevo (a = cuánto)",Color)=(1,1,1,0) _Volume("Soft volume",Range(0,0.6))=0 _LayerRect("UV region",Vector)=(0,0,1,1) _VertexAlpha("Use vertex alpha",Float)=0
  _SleeveSplit("Sleeve split (-1 front, 1 lining)",Float)=0
  _SleeveTube("Continuous rear tube split",Float)=0
  _TongueOut("Replace painted tongue with mouth cavity",Range(0,1))=0
@@ -23,9 +26,10 @@ Shader "Traigger/UnlitAlpha" {
  #pragma vertex vert
  #pragma fragment frag
  #include "UnityCG.cginc"
+ #include "Assets/Traigger/Runtime/Fabric.cginc"
  struct appdata { float4 vertex:POSITION;float2 uv:TEXCOORD0;float2 uv2:TEXCOORD1;float4 color:COLOR; };
  struct v2f {float4 vertex:SV_POSITION;float2 uv:TEXCOORD0;float alpha:TEXCOORD1;float2 underUV:TEXCOORD2;};
- sampler2D _MainTex;float4 _Color;float _Volume;float4 _LayerRect;float _VertexAlpha;float _SleeveSplit;float4 _SleeveOpening,_SleeveRadii,_SleeveDarkLimit;float4 _MainTex_TexelSize;
+ sampler2D _MainTex;float4 _Color;float4 _Recolor;float _Volume;float4 _LayerRect;float _VertexAlpha;float _SleeveSplit;float4 _SleeveOpening,_SleeveRadii,_SleeveDarkLimit;float4 _MainTex_TexelSize;
  float _JoinMode,_JoinStrength;float4 _JoinRect;
  float _HemSplit;
  float _SleeveTube,_SkinOpaque,_SkinColorJoin,_SkinUnderCenter;
@@ -149,6 +153,11 @@ Shader "Traigger/UnlitAlpha" {
   #endif
   color.rgb=pigment;
  }
+ // Ropa teñida: el color elegido con las luces y sombras pintadas de la capa (luminancia relativa a un gris medio).
+ if(_Recolor.a>0){float luma=dot(color.rgb,float3(.299,.587,.114));color.rgb=lerp(color.rgb,saturate(_Recolor.rgb*luma/.55),_Recolor.a);}
+ // Respetar la tinta oscura, el volumen y el recorte de cada pieza del dibujo.
+ float brightness=dot(tex2D(_MainTex,i.uv).rgb,float3(.299,.587,.114));
+ color.rgb=fabricColor(color.rgb,local-.5,saturate(brightness/.55));
  float edge=pow(abs(local.x-.5)*2,1.6);
  float shade=.62*edge+.24*(1-local.y)+.20*local.x;
  color.rgb*=1-_Volume*shade;

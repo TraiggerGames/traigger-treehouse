@@ -42,3 +42,49 @@ Assets/Traigger/Art/TraiggerMeshData*.asset.meta
 # Historial de desarrollo local (copias de seguridad, capturas de validación)
 Rollback/
 Validation/
+
+# Archivos comprimidos de trabajo
+*.rar
+Backups/
+
+# Copias Humanoid locales regenerables desde el menú de Traigger.
+/Assets/TraiggerVR/
+/Assets/TraiggerVR.meta
+/Traigger-auditoria.txt
+
+# Modelo 3D de Kou (avatar de VRChat «Perridan») y la copia editable derivada de él: sin licencia para redistribuirlos.
+Assets/Traigger/Resources/Skins3D/Perridan/
+Assets/Traigger/Resources/Skins3D/Perridan.meta
+Assets/Traigger/Resources/Skins3D/PerridanCustom/
+Assets/Traigger/Resources/Skins3D/PerridanCustom.meta
+VRChat/Assets/TraiggerVR/PerridanCustom*
+VRChat/Assets/TraiggerVR/Traigger-Mobile.fbx
+# Compilaciones y temporales
+/build/
+/.utmp/
+/generated_images/
+__pycache__/
+
+# Arte de Traigger y Kou: solo en el ordenador de sus autores (LICENSE-ART.md). Sin él, la app arranca con Don Cartón.
+/Assets/Traigger/Art/
+/Assets/Traigger/Art.meta
+/Assets/Traigger/Scenes/TraiggerStudio*.unity*
+/Assets/Traigger/Scenes/HandSourceBeforeFingers.unity*
+/Assets/Traigger/Resources/Hair/
+/Assets/Traigger/Resources/Hair.meta
+/Assets/Traigger/Resources/Coat/
+/Assets/Traigger/Resources/Coat.meta
+/Assets/Traigger/Resources/TraiggerTongue*
+/Assets/Traigger/Resources/Skins3D/SkyPaw/
+/Assets/Traigger/Resources/Skins3D/SkyPaw.meta
+/Assets/StreamingAssets/Outfits/
+/Assets/StreamingAssets/Outfits.meta
+/Assets/Traigger/Editor/Icons/
+/Assets/Traigger/Editor/Icons.meta
+/Examples/Traigger/
+/Examples/Traigger-Calabaza/
+/Examples/Traigger*.traigger
+/Tools/TreehouseIcon/*.png
+/Tools/TreehouseIcon/*.icns
+/Tools/TreehouseIcon/*.ico
+/docs/desarrollo/Vista-previa-Traigger.html

@@ -2,6 +2,8 @@
 
 | Documento | Para quién | Contenido |
 |---|---|---|
+| [INICIO_RAPIDO.md](INICIO_RAPIDO.md) · [QUICK_START.md](QUICK_START.md) | Todos / Everyone | Lo básico, en español y en inglés |
+| [TU_PERSONAJE.md](TU_PERSONAJE.md) · [YOUR_CHARACTER.md](YOUR_CHARACTER.md) | Todos / Everyone | Usar a Don Cartón o poner tu personaje |
 | [GUIA_DE_USO.md](GUIA_DE_USO.md) | Usuarios | Todas las funciones de la app, pestaña a pestaña |
 | [COMPILAR.md](COMPILAR.md) | Quien compila | Requisitos, firma, identificadores y compilación en cada plataforma |
 | [TERCEROS.md](TERCEROS.md) | Quien compila | Bibliotecas que no van en el repositorio, cómo instalarlas o cambiarlas, licencias |

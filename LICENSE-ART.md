@@ -1,19 +1,22 @@
-# Licencia del arte de Traigger
+# Licencia del arte · Art licence
 
-**Traigger** (el personaje: su nombre, diseño, ilustraciones, piezas, texturas, expresiones y el paquete de personaje
-`Examples/Traigger`, y también sus trajes —como el de Halloween en `Assets/StreamingAssets/Outfits`— y su piel 3D en
-`Assets/Traigger/Resources/Skins3D`) es propiedad de su autor. **Todos los derechos reservados.**
+**ES ·** El código es MIT. **Traigger no se puede usar, copiar, modificar, publicar ni suplantar.**
+**EN ·** The code is MIT. **Traigger may not be used, copied, modified, published or impersonated.**
 
-- El arte se incluye en este repositorio **solo** para que el proyecto se pueda compilar y probar, y como referencia
-  técnica de cómo se monta un personaje.
-- **No** está permitido usar, copiar, modificar, redistribuir ni publicar a Traigger o sus piezas (en directos, vídeos,
-  otras apps, paquetes de personaje, NFT, merchandising u otros), ni presentarse como Traigger, sin permiso escrito de su
-  autor.
-- La licencia del código del proyecto (`LICENSE`) **no** se aplica a este arte.
+## Traigger y Kou
 
-Para crear tu propio VTuber, parte de la plantilla libre [`Examples/Plantilla`](Examples/Plantilla) (CC0) y de la guía
-[docs/PAQUETES_DE_PERSONAJE.md](docs/PAQUETES_DE_PERSONAJE.md).
+**Traigger** (su nombre, diseño, ilustraciones, piezas, trajes, iconos y modelos 3D) es propiedad de su autor, y **Kou** del
+suyo. **Todos los derechos reservados.**
 
-La piel 3D (`Assets/Traigger/Resources/Skins3D/SkyPaw`) se generó con [Meshy](https://www.meshy.ai) con un plan de pago
-(los modelos pertenecen a quien los genera) y después se reparó, se rigó y se le añadieron expresiones en Blender
-(`Tools/Skins3D`). Se aplica la misma reserva de derechos.
+- Su arte **no está en este repositorio**. Aparece en capturas, en las apps compiladas por el autor o en versiones antiguas
+  solo para mostrar el programa.
+- **No** está permitido usarlo, extraerlo, modificarlo ni redistribuirlo (en directos, vídeos, otras apps, paquetes de
+  personaje, NFT, entrenamiento de IA, merchandising u otros), ni presentarse como Traigger o Kou, sin permiso escrito de su autor.
+- La licencia del código (`LICENSE`) **no** se aplica a este arte.
+
+El modelo 3D `SkyPaw` de Traigger se generó con [Meshy](https://www.meshy.ai) con un plan de pago y se terminó en Blender.
+
+## Para tu VTuber · For your VTuber
+
+**Don Cartón** ([2D](Examples/DonCarton) y [3D](Assets/Traigger/Resources/Skins3D/DonCarton3D)) y la plantilla ([`Examples/Plantilla`](Examples/Plantilla)) son
+CC0: úsalos como quieras / do whatever you like. [Guía en español](docs/TU_PERSONAJE.md) · [English guide](docs/YOUR_CHARACTER.md).

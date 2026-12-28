@@ -5,7 +5,7 @@ namespace Traigger.Editor {
   public static void Run(){
    if(EditorApplication.isPlaying){CheckPlay();return;}
    var rig=UnityEngine.Object.FindAnyObjectByType<AvatarRig>();if(!rig)throw new Exception("Abre la escena de Traigger");
-   var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsSortMode.None),c=>c.name=="Avatar Camera");
+   var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(),c=>c.name=="Avatar Camera");
    var position=camera.transform.position;float size=camera.orthographicSize;Rect viewport=camera.rect;
    var materials=Array.ConvertAll(rig.layers,r=>r.sharedMaterial);var orders=Array.ConvertAll(rig.layers,r=>r.sortingOrder);
    var weights=Array.ConvertAll(rig.layers,r=>{var a=new float[r.sharedMesh.blendShapeCount];for(int i=0;i<a.Length;i++)a[i]=r.GetBlendShapeWeight(i);return a;});
@@ -28,7 +28,9 @@ namespace Traigger.Editor {
     for(int i=0;i<before.Length;i++)if((before[i]-after[i]).sqrMagnitude>1e-10f)throw new Exception("La mirada arrastra el blanco del ojo");UnityEngine.Object.DestroyImmediate(baked);
     eyes.manual=false;var packet=new FaceFrame{independentEyes=true,eyeLookLeftX=.8f,eyeLookLeftY=.3f,eyeLookRightX=-.5f,eyeLookRightY=-.2f};
     for(int frame=0;frame<60;frame++)eyes.Step(packet,Vector2.one,1f/30);
-    if((eyes.leftGaze-new Vector2(.8f,.3f)).magnitude>.001f||(eyes.rightGaze-new Vector2(-.5f,-.2f)).magnitude>.001f)throw new Exception("Se promedia la mirada independiente");
+    if((eyes.leftGaze-new Vector2(.65f,.05f)).magnitude>.001f||(eyes.rightGaze-new Vector2(-.35f,.05f)).magnitude>.001f)throw new Exception("Se promedia la mirada independiente");
+    packet=new FaceFrame{independentEyes=true,eyeLookLeftX=-.1f,eyeLookRightX=.3f};for(int frame=0;frame<60;frame++)eyes.Step(packet,Vector2.zero,1f/30);
+    if((eyes.leftGaze-eyes.rightGaze).magnitude>.001f)throw new Exception("La convergencia natural se ve como bizqueo");
     var input=rig.gameObject.AddComponent<ARKitFaceSource>();try{var buffer=new float[40];buffer[9]=.7f;buffer[11]=.3f;buffer[12]=.4f;buffer[15]=.2f;var f=input.Convert(buffer);if(!f.independentEyes||f.eyeLookLeftX>=0||f.eyeLookRightX<=0||f.eyeLookLeftY<=0||f.eyeLookRightY>=0)throw new Exception("Conversión ARKit independiente incorrecta");}finally{UnityEngine.Object.DestroyImmediate(input);}
     File.WriteAllText("Validation/Eyes/results.txt","PASS Unity "+Application.unityVersion+"\nTres capas por ojo: blanco/contorno, iris y pupila.\nMirada no desplaza la geometría del blanco; datos independientes y conversión ARKit comprobados.\nCapturas: centro, cuatro extremos, giros y parpadeo.\nPendiente calibración en iPhone físico y revisión de combinaciones extremas.\n");Debug.Log("TRAIGGER_LAYERED_EYES_PASS");
    }finally{

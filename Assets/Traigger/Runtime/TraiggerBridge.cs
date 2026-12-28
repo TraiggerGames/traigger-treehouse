@@ -101,7 +101,9 @@ namespace Traigger {
             }
             if(Time.unscaledTime<nextState)return;
             nextState=Time.unscaledTime+.2f;
+            var clock=System.Diagnostics.Stopwatch.StartNew();
             string state=JsonUtility.ToJson(studio.GetBridgeState());
+            FramePacing.stateMs=Mathf.Max(FramePacing.stateMs,(float)clock.Elapsed.TotalMilliseconds);
             // Solo si cambia, y una vez por segundo de todos modos (por si la interfaz se acaba de conectar).
             if(state==lastState&&Time.unscaledTime-lastFull<1)return;
             lastState=state;lastFull=Time.unscaledTime;

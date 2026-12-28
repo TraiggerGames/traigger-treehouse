@@ -36,6 +36,13 @@ Cómo se usa Traigger una vez instalado. La interfaz es la misma en iPhone/iPad,
 - **Modo espejo:** apagado por defecto; está en Ajustar → Cámara de cara, junto a «Invertir giro».
 - **Vision Pro:** no hay cámara de cara para apps, así que usa cabeza y manos y la voz para la boca y la expresión.
 
+## Atajos y gestos
+
+- **W** saluda y **A** da un abrazo sin dejar de seguirte, **K** calibra la posición de la cara y **O** deja la ventana del Mac transparente encima
+  de todo. La lista completa está en [Inicio rápido](INICIO_RAPIDO.md#4-atajos-de-teclado).
+- **Gestos con la mano:** pulgar arriba, corazón, paz, puño… lanzan expresiones
+  ([lista](INICIO_RAPIDO.md#5-gestos-con-la-mano)).
+
 ## Voz
 
 Todo se procesa en el aparato: la boca sigue el volumen y las vocales, la **emoción por la voz** cambia la expresión

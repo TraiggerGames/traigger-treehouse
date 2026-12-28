@@ -13,7 +13,7 @@ namespace Traigger.Editor {
    AssetDatabase.ImportAsset("Assets/Traigger/Resources/Hair/FrontHairOwnership.png",ImportAssetOptions.ForceUpdate);
    var manifest=JsonUtility.FromJson<Manifest>(Resources.Load<TextAsset>("Hair/FrontHairLayers").text);
    if(manifest.version!=3||manifest.strands.Length!=17)throw new Exception("Faltan mechones individuales");
-   var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(FindObjectsSortMode.None),c=>c.name=="Avatar Camera");
+   var camera=Array.Find(UnityEngine.Object.FindObjectsByType<Camera>(),c=>c.name=="Avatar Camera");
    var position=camera.transform.position;float size=camera.orthographicSize;var viewport=camera.rect;
    var bones=new Quaternion[rig.bones.Length];for(int i=0;i<bones.Length;i++)bones[i]=rig.bones[i].localRotation;
    var weights=new float[rig.layers.Length][];for(int i=0;i<rig.layers.Length;i++){weights[i]=new float[rig.layers[i].sharedMesh.blendShapeCount];for(int n=0;n<weights[i].Length;n++)weights[i][n]=rig.layers[i].GetBlendShapeWeight(n);}
@@ -94,7 +94,7 @@ namespace Traigger.Editor {
    // In editor a tight test loop does not advance Unity's GPU skinning frame. Bake for the
    // offline capture; the Play test below uses the normal renderer over real engine frames.
    var originals=new List<SkinnedMeshRenderer>();var proxies=new List<GameObject>();var meshes=new List<Mesh>();
-   if(!Application.isPlaying)foreach(var renderer in UnityEngine.Object.FindObjectsByType<SkinnedMeshRenderer>(FindObjectsSortMode.None))if(renderer.enabled&&renderer.gameObject.activeInHierarchy){
+   if(!Application.isPlaying)foreach(var renderer in UnityEngine.Object.FindObjectsByType<SkinnedMeshRenderer>())if(renderer.enabled&&renderer.gameObject.activeInHierarchy){
     var mesh=new Mesh();renderer.BakeMesh(mesh);var go=new GameObject("Hair test · baked frame");go.hideFlags=HideFlags.HideAndDontSave;go.transform.SetParent(renderer.transform,false);
     go.AddComponent<MeshFilter>().sharedMesh=mesh;var draw=go.AddComponent<MeshRenderer>();draw.sharedMaterials=renderer.sharedMaterials;draw.sortingLayerID=renderer.sortingLayerID;draw.sortingOrder=renderer.sortingOrder;
     originals.Add(renderer);proxies.Add(go);meshes.Add(mesh);renderer.enabled=false;

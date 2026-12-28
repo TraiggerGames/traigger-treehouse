@@ -17,14 +17,18 @@ namespace Traigger {
    for(int i=0;i<rig.layers.Length;i++){
     string name=rig.definition.layers[i].name;if(name!="EyeLeft"&&name!="EyeRight")continue;
     var source=rig.layers[i];if(!source||!source.sharedMesh)continue;
+    // Las medidas fijas son las del dibujo de Traigger. Otro personaje indica las suyas o conserva el ojo entero.
+    var own=rig.definition.layers[i];if(own.iris.z<=0&&!StudioBootstrap.TraiggerHair)continue;
     var eye=new Eye{source=source,original=source.sharedMaterial,order=source.sortingOrder,left=name=="EyeLeft"};
     eye.materials=new Material[1];var spec=rig.definition.layers[i];
     for(int layer=0;layer<1;layer++){
      var material=new Material(shader){name=name+" · blanco, iris y pupila"};
      material.mainTexture=eye.original.mainTexture;material.color=eye.original.color;
      material.SetVector("_EyeUV",new Vector4(spec.uvRect.x,spec.uvRect.y,spec.uvRect.width,spec.uvRect.height));
+     if(spec.iris.z>0){material.SetVector("_Iris",spec.iris);material.SetVector("_Pupil",spec.pupil);}else{
      material.SetVector("_Iris",eye.left?new Vector4(128f/212,1-99f/182,56f/212,80f/182):new Vector4(85f/214,1-99f/182,56f/214,80f/182));
      material.SetVector("_Pupil",eye.left?new Vector4(129f/212,1-98f/182,7f/212,21f/182):new Vector4(84f/214,1-98f/182,7f/214,21f/182));
+     }
      eye.materials[layer]=material;
     }
     source.sharedMaterial=eye.materials[0];eyes.Add(eye);
@@ -33,7 +37,7 @@ namespace Traigger {
   public void Step(FaceFrame frame,Vector2 fallback,float dt){
    Initialize();
    Vector2 left=fallback,right=fallback;
-   if(frame!=null&&frame.independentEyes){left=new Vector2(frame.eyeLookLeftX,frame.eyeLookLeftY);right=new Vector2(frame.eyeLookRightX,frame.eyeLookRightY);}
+   if(frame!=null&&frame.independentEyes){var middle=new Vector2(frame.eyeLookLeftX+frame.eyeLookRightX,frame.eyeLookLeftY+frame.eyeLookRightY)*.5f;var split=frame.EyeSplit();left=middle+split;right=middle-split;}
    if(manual){left=manualLeft;right=manualRight;}
    float blend=1-Mathf.Exp(-26*Mathf.Clamp(dt,0,.1f));leftGaze=Vector2.Lerp(leftGaze,Clamp(left),blend);rightGaze=Vector2.Lerp(rightGaze,Clamp(right),blend);
    foreach(var eye in eyes){
